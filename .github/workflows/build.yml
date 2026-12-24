@@ -1,0 +1,46 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      # Discord is not blocked here; this checks that the split handshakes
+      # really work with the Windows TLS and socket stack.
+      - run: ./target/release/ZerionDPI.exe check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZerionDPI-windows-x64
+          path: target/release/ZerionDPI.exe
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ZerionDPI-windows-x64
+      - run: sha256sum ZerionDPI.exe > ZerionDPI.exe.sha256
+      - run: gh release create "$TAG" ZerionDPI.exe ZerionDPI.exe.sha256 --repo "$GITHUB_REPOSITORY" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
