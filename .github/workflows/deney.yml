@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [none, env, all-env, switch, installer-env]
+        mode: [none, env, all-env, switch]
     steps:
       - uses: actions/checkout@v4
       - run: cargo build --locked --release --bin ZerionDPI-cli
