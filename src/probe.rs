@@ -50,6 +50,30 @@ pub fn best(reports: &[Report]) -> Option<&Report> {
     reports.iter().rev().max_by_key(|r| r.passed()).filter(|r| r.passed() > 0)
 }
 
+/// The results as text, for the command line and for problem reports.
+/// `reports` starts with the one for `Strategy::Direct`.
+pub fn describe(reports: &[Report]) -> String {
+    let mut out = String::new();
+    for r in reports {
+        out += &format!("{}\n", r.strategy.name());
+        for (host, result) in HOSTS.iter().zip(&r.results) {
+            out += &match result {
+                Ok(t) => format!("  {host:<22} açık   {} ms\n", t.as_millis()),
+                Err(e) => format!("  {host:<22} KAPALI ({e})\n"),
+            };
+        }
+    }
+    out += "\n";
+    if reports.first().is_some_and(|r| r.passed() == HOSTS.len()) {
+        out += "Bu bağlantıda isim engeli görünmüyor.\n";
+    }
+    out += &match best(reports.get(1..).unwrap_or_default()) {
+        Some(b) => format!("Seçilecek yöntem: {} ({}/{})", b.strategy.name(), b.passed(), HOSTS.len()),
+        None => "Hiçbir yöntem çalışmadı.".into(),
+    };
+    out
+}
+
 fn request(dns: &Resolver, host: &str, strategy: Strategy) -> io::Result<Duration> {
     let addrs = net::discord_addrs(dns, host, 443)?;
     let start = Instant::now();
@@ -78,5 +102,14 @@ mod tests {
         let r = [report(Strategy::Record, 2), report(Strategy::RecordMulti, 4), report(Strategy::Tcp, 4)];
         assert_eq!(best(&r).unwrap().strategy, Strategy::RecordMulti);
         assert!(best(&[report(Strategy::Record, 0)]).is_none());
+    }
+
+    #[test]
+    fn describes_the_block_and_the_choice() {
+        let blocked = describe(&[report(Strategy::Direct, 0), report(Strategy::Record, 4)]);
+        assert!(blocked.contains("discord.com            KAPALI (x)"));
+        assert!(blocked.ends_with("\n\nSeçilecek yöntem: record (4/4)"));
+        let open = describe(&[report(Strategy::Direct, 4), report(Strategy::Record, 0)]);
+        assert!(open.ends_with("isim engeli görünmüyor.\nHiçbir yöntem çalışmadı."));
     }
 }

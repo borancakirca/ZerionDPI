@@ -95,22 +95,8 @@ fn check() -> Result<(), String> {
     let mut methods = vec![Strategy::Direct];
     methods.extend(Strategy::BYPASS);
     let reports = probe::run(&Resolver::default(), &methods);
-    for r in &reports {
-        println!("{}", r.strategy.name());
-        for (host, result) in probe::HOSTS.iter().zip(&r.results) {
-            match result {
-                Ok(t) => println!("  {host:<22} açık   {} ms", t.as_millis()),
-                Err(e) => println!("  {host:<22} KAPALI ({e})"),
-            }
-        }
-    }
-    println!();
-    if reports[0].passed() == probe::HOSTS.len() {
-        println!("Bu bağlantıda isim engeli görünmüyor.");
-    }
-    let best = probe::best(&reports[1..]).ok_or("Hiçbir yöntem çalışmadı.")?;
-    println!("Seçilecek yöntem: {} ({}/{})", best.strategy.name(), best.passed(), probe::HOSTS.len());
-    Ok(())
+    println!("{}", probe::describe(&reports));
+    probe::best(&reports[1..]).map(drop).ok_or("Discord'a ulaşılamadı.".into())
 }
 
 fn show_log() -> Result<(), String> {

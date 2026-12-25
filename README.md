@@ -22,20 +22,23 @@ GoodbyeDPI ve zapret, WinDivert adlı bir çekirdek sürücüsüyle bilgisayarı
 ## Kullanım
 
 1. `ZerionDPI-Setup.exe` dosyasını indirip kur. Yönetici izni istemez.
-2. ZerionDPI'ı aç ve büyük düğmeye bas. Discord açılır; zaten açıksa **bir kez kapanıp yeniden açılır**.
+2. ZerionDPI'ı aç ve **Aç** düğmesine bas. Discord açılır; zaten açıksa **bir kez kapanıp yeniden açılır**.
 3. Pencereyi kapatabilirsin, saatin yanındaki simgede çalışmaya devam eder.
 
-- **Bilgisayar açılınca başlat** açıksa ZerionDPI her açılışta hazır olur; Discord'u kendi simgesinden her zamanki gibi açman yeterli.
-- **İşlemleri göster**, yapılan her şeyi canlı yazan bir pencere açar.
-- Düğmeye tekrar basınca ZerionDPI ile birlikte Discord da kapanır.
+- **Ayarlar > Bilgisayar açılınca başlat** açıksa ZerionDPI her açılışta hazır olur; Discord'u kendi simgesinden her zamanki gibi açman yeterli.
+- **Kapat** düğmesi ZerionDPI ile birlikte Discord'u da kapatır.
+
+| Sayfa | Ne gösterir? |
+| --- | --- |
+| Durum | Discord'un bağlantısı, kullanılan yöntem ve son işlem |
+| Bağlantı testi | Hangi yöntemin hattında çalıştığı; raporu kopyalayabilirsin |
+| Günlük | ZerionDPI'ın yaptığı her işlem |
+| Ayarlar | Bilgisayar açılınca başlatma |
+| Yardım | BENİ OKU, sorun bildirme, yeni sürümler ve lisanslar |
 
 GoodbyeDPI veya zapret servisi kuruluysa önce onu kaldır; yoksa sürücüsü çalışmaya devam eder.
 
-Sorun bildirirken bu komutun çıktısını ekle:
-
-```text
-%LOCALAPPDATA%\Programs\ZerionDPI\ZerionDPI-cli.exe check
-```
+Sorun bildirirken **Bağlantı testi** sayfasındaki raporu ve **Günlük** sayfasındaki kaydı ekle.
 
 ## Bilgisayarda neyi değiştirir?
 

@@ -28,6 +28,10 @@ pub enum Phase {
 pub struct Status {
     pub phase: Phase,
     pub detail: String,
+    /// Discord is running and uses ZerionDPI.
+    pub connected: bool,
+    /// The bypass method in use, and since when. `None` while off.
+    pub running: Option<(&'static str, Instant)>,
 }
 
 enum Command {
@@ -45,12 +49,19 @@ pub struct Controller {
 impl Controller {
     /// `changed` is called from the background thread after a status change.
     pub fn new(changed: impl Fn() + Send + 'static) -> Controller {
-        let status = Arc::new(Mutex::new(Status { phase: Phase::Off, detail: OFF.into() }));
+        let status = Arc::new(Mutex::new(Status {
+            phase: Phase::Off,
+            detail: OFF.into(),
+            connected: false,
+            running: None,
+        }));
         let (commands, rx) = mpsc::channel();
         let worker = Worker {
             status: status.clone(),
             changed: Box::new(changed),
             engine: None,
+            started: Instant::now(),
+            connected: false,
             open_discord: false,
             restarts: Vec::new(),
         };
@@ -85,6 +96,8 @@ struct Worker {
     status: Arc<Mutex<Status>>,
     changed: Box<dyn Fn() + Send>,
     engine: Option<Engine>,
+    started: Instant,
+    connected: bool,
     open_discord: bool,
     restarts: Vec<Instant>,
 }
@@ -136,7 +149,8 @@ impl Worker {
     }
 
     fn set(&self, phase: Phase, detail: &str) {
-        let new = Status { phase, detail: detail.into() };
+        let running = self.engine.as_ref().map(|e| (e.method().name(), self.started));
+        let new = Status { phase, detail: detail.into(), connected: self.connected, running };
         let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
         if *status != new {
             *status = new;
@@ -156,6 +170,7 @@ impl Worker {
         // Also for a Discord that is opened from its own icon later.
         self.route_updates(engine.port());
         self.engine = Some(engine);
+        self.started = Instant::now();
         self.restarts.clear();
         log!("ZerionDPI açık. Yalnızca Discord bu bağlantıyı kullanır.");
         Ok(())
@@ -168,6 +183,7 @@ impl Worker {
     }
 
     fn stop(&mut self) {
+        self.connected = false;
         let Some(engine) = self.engine.take() else {
             self.set(Phase::Off, OFF);
             return;
@@ -190,7 +206,8 @@ impl Worker {
     fn look_after_discord(&mut self) {
         let Some(port) = self.engine.as_ref().map(Engine::port) else { return };
         let apps = discord::running(port);
-        if apps.iter().any(|d| d.connected) {
+        self.connected = apps.iter().any(|d| d.connected);
+        if self.connected {
             self.open_discord = false;
             return self.set(Phase::On, "Discord bağlı.");
         }

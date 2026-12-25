@@ -15,6 +15,7 @@ pub const DEFAULT_PORT: u16 = 18650;
 pub struct Engine {
     proxy: Arc<Proxy>,
     addr: SocketAddr,
+    method: Strategy,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -28,18 +29,24 @@ impl Engine {
             None => pick_method(&dns)?,
         };
         let lookup = move |host: &str, port| net::discord_addrs(&dns, host, port);
-        Self::serve(listener, Proxy::new(Box::new(lookup), method, verbose)).map_err(|e| e.to_string())
+        Self::serve(listener, method, Proxy::new(Box::new(lookup), method, verbose))
+            .map_err(|e| e.to_string())
     }
 
-    fn serve(listener: TcpListener, proxy: Arc<Proxy>) -> io::Result<Engine> {
+    fn serve(listener: TcpListener, method: Strategy, proxy: Arc<Proxy>) -> io::Result<Engine> {
         let addr = listener.local_addr()?;
         let server = proxy.clone();
         let thread = std::thread::Builder::new().spawn(move || server.serve(listener))?;
-        Ok(Engine { proxy, addr, thread: Some(thread) })
+        Ok(Engine { proxy, addr, method, thread: Some(thread) })
     }
 
     pub fn port(&self) -> u16 {
         self.addr.port()
+    }
+
+    /// The method tried first for every connection.
+    pub fn method(&self) -> Strategy {
+        self.method
     }
 }
 
@@ -77,8 +84,9 @@ mod tests {
         for _ in 0..3 {
             let listener = TcpListener::bind(addr).unwrap();
             let lookup = |_: &str, _| Err(io::Error::other("unused"));
+            let method = Strategy::Record;
             let engine =
-                Engine::serve(listener, Proxy::new(Box::new(lookup), Strategy::Record, false)).unwrap();
+                Engine::serve(listener, method, Proxy::new(Box::new(lookup), method, false)).unwrap();
             addr = engine.addr;
             assert!(TcpStream::connect(addr).is_ok());
             drop(engine);

@@ -3,7 +3,8 @@
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
-    DrawTextW, SelectObject, SetBkMode, SetTextColor, DRAW_TEXT_FORMAT, HDC, HFONT, TRANSPARENT,
+    CreateSolidBrush, DeleteObject, DrawTextW, FillRect, SelectObject, SetBkMode, SetTextColor,
+    DRAW_TEXT_FORMAT, HDC, HFONT, TRANSPARENT,
 };
 use windows_sys::Win32::Graphics::GdiPlus::*;
 
@@ -50,6 +51,14 @@ impl Canvas {
             GdipCreateSolidFill(argb(color), &mut brush);
             GdipFillEllipse(self.graphics, brush.cast(), cx - r, cy - r, r * 2.0, r * 2.0);
             GdipDeleteBrush(brush.cast());
+        }
+    }
+
+    pub fn fill_rect(&self, r: &RECT, color: Color) {
+        unsafe {
+            let brush = CreateSolidBrush(colorref(color));
+            FillRect(self.dc, r, brush);
+            DeleteObject(brush);
         }
     }
 
@@ -108,6 +117,14 @@ impl Canvas {
     pub fn line(&self, from: (f32, f32), to: (f32, f32), width: f32, color: Color) {
         self.pen(width, color, |pen| unsafe {
             GdipDrawLine(self.graphics, pen, from.0, from.1, to.0, to.1);
+        });
+    }
+
+    /// A smooth S-shaped connection between two points.
+    pub fn curve(&self, from: (f32, f32), to: (f32, f32), width: f32, color: Color) {
+        let middle = (from.0 + to.0) / 2.0;
+        self.pen(width, color, |pen| unsafe {
+            GdipDrawBezier(self.graphics, pen, from.0, from.1, middle, from.1, middle, to.1, to.0, to.1);
         });
     }
 

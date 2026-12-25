@@ -92,10 +92,16 @@ Start-Sleep 6
 Shot 'acik'
 "son guncelleyici durumu: $(Discord-Status)"
 Copy-Item $log "$out\islemler-1.log"
-Click 103
-Start-Sleep 4
-Shot 'islemler'
-Get-Process ZerionDPI-cli -EA 0 | Stop-Process
+# Every page of the panel; ids are in src/view.rs
+Click 112
+Click 105
+Check 'Paneldeki baglanti testi calisti' (Until 40 { Select-String 'Bağlantı testi bitti, en uygun yöntem: (?!yok)' $log -Encoding utf8 })
+foreach ($page in @(112, 'test'), @(113, 'gunluk'), @(114, 'ayarlar'), @(115, 'yardim')) {
+  Click $page[0]
+  Start-Sleep 1
+  Shot $page[1]
+}
+Click 111
 $during = Computer-State
 
 # --- Off and on with the switch
@@ -108,6 +114,7 @@ Click 101
 Check 'Acinca Discord kendisi acildi' (Until 40 { (Discord-Main).CommandLine -match '--proxy-server=https=127.0.0.1:' })
 
 # --- The start-up switch
+Click 114
 Click 102
 Check 'Baslangic secenegi kapandi' (Until 5 { -not (Get-ItemProperty $run).ZerionDPI })
 Click 102

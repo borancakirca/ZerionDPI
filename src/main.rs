@@ -5,6 +5,8 @@ mod autostart;
 #[cfg(windows)]
 mod paint;
 #[cfg(windows)]
+mod view;
+#[cfg(windows)]
 mod window;
 
 #[cfg(windows)]

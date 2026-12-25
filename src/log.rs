@@ -78,7 +78,8 @@ pub fn follow(path: &Path) -> io::Result<()> {
     }
 }
 
-fn copy_new(file: &mut File, mut pos: u64, out: &mut impl Write) -> io::Result<u64> {
+/// Copies whole lines that were added after `pos`; returns the new position.
+pub fn copy_new(file: &mut File, mut pos: u64, out: &mut impl Write) -> io::Result<u64> {
     if file.metadata()?.len() < pos {
         pos = 0; // started over
     }

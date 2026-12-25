@@ -1,11 +1,13 @@
 //! The window, the tray icon and what their buttons do.
 
 use crate::autostart;
-use crate::paint::{self, Canvas, Color};
-use std::cell::{Cell, OnceCell};
-use std::os::windows::process::CommandExt;
-use std::process::Command;
+use crate::paint::{self, Canvas};
+use crate::view::{self, ButtonState, Fonts, Page, Test, View, CONTROLS, SIZE};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::fs::File;
+use std::path::PathBuf;
 use std::ptr::{null, null_mut};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use windows_sys::core::{w, PCWSTR};
 use windows_sys::Win32::Foundation::{
@@ -13,21 +15,30 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows_sys::Win32::System::Threading::CreateMutexW;
-use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED};
+use windows_sys::Win32::UI::Controls::{
+    SetWindowTheme, DRAWITEMSTRUCT, EM_GETSEL, EM_REPLACESEL, EM_SCROLLCARET, EM_SETLIMITTEXT, EM_SETSEL,
+    ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED,
+};
 use windows_sys::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow, SetProcessDpiAwarenessContext,
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_SHIFT, VK_TAB};
 use windows_sys::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW,
+    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use zeriondpi::controller::{Controller, Phase};
-use zeriondpi::log;
+use zeriondpi::dns::Resolver;
+use zeriondpi::tls::Strategy;
+use zeriondpi::{log, probe};
 
 const CLASS: PCWSTR = w!("ZerionDPI.Window");
 
@@ -36,42 +47,27 @@ const WM_TRAY: u32 = WM_APP + 2;
 /// Sent by a second copy of the program.
 const WM_SHOW: u32 = WM_APP + 3;
 const WM_EXIT: u32 = WM_APP + 4;
+const WM_TESTED: u32 = WM_APP + 5;
 
-const TOGGLE: usize = 101;
-const AUTOSTART: usize = 102;
-const LOG: usize = 103;
+const LOG_VIEW: usize = 103;
 const MENU_SHOW: usize = 201;
 const MENU_EXIT: usize = 202;
+const MENU_LOG: usize = 203;
+const TIMER: usize = 1;
 
-const BACKGROUND: Color = 0x15171c;
-const CARD: Color = 0x20242c;
-const CARD_PRESSED: Color = 0x2a2f39;
-const TEXT: Color = 0xf2f4f8;
-const MUTED: Color = 0x9aa3b2;
-const GREEN: Color = 0x2db56f;
-const AMBER: Color = 0xd9982b;
-const RED: Color = 0xd4504c;
-const GREY: Color = 0x4a5160;
-const FOCUS: Color = 0x8ab4ff;
-
-// Layout in 96 dpi pixels: left, top, width, height.
-const SIZE: (i32, i32) = (340, 432);
-const R_TOGGLE: [i32; 4] = [106, 28, 128, 128];
-const R_TITLE: [i32; 4] = [20, 168, 300, 34];
-const R_DETAIL: [i32; 4] = [28, 204, 284, 40];
-const R_AUTOSTART: [i32; 4] = [20, 260, 300, 48];
-const R_LOG: [i32; 4] = [20, 318, 300, 48];
-const R_NOTE: [i32; 4] = [20, 378, 300, 40];
+const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 
 struct Ui {
     window: Cell<HWND>,
-    toggle: Cell<HWND>,
-    autostart: Cell<HWND>,
-    log: Cell<HWND>,
+    page: Cell<Page>,
     dpi: Cell<u32>,
-    title_font: Cell<HFONT>,
-    text_font: Cell<HFONT>,
-    small_font: Cell<HFONT>,
+    fonts: RefCell<Fonts>,
+    log_brush: HBRUSH,
+    /// How much of the log file is shown, and its last line.
+    log_read: Cell<u64>,
+    last_event: RefCell<String>,
+    shown_uptime: RefCell<String>,
+    test: Arc<Mutex<Test>>,
     controller: OnceCell<Controller>,
     taskbar_created: u32,
     told_about_tray: Cell<bool>,
@@ -114,7 +110,7 @@ pub fn run(argument: Option<&str>) {
             hInstance: instance,
             hIcon: icon(true, SM_CXICON),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-            hbrBackground: CreateSolidBrush(paint::colorref(BACKGROUND)),
+            hbrBackground: CreateSolidBrush(paint::colorref(view::BACKGROUND)),
             lpszClassName: CLASS,
             ..std::mem::zeroed()
         };
@@ -123,13 +119,14 @@ pub fn run(argument: Option<&str>) {
         UI.with(|cell| {
             let _ = cell.set(Ui {
                 window: Cell::new(null_mut()),
-                toggle: Cell::new(null_mut()),
-                autostart: Cell::new(null_mut()),
-                log: Cell::new(null_mut()),
+                page: Cell::new(Page::Status),
                 dpi: Cell::new(dpi),
-                title_font: Cell::new(null_mut()),
-                text_font: Cell::new(null_mut()),
-                small_font: Cell::new(null_mut()),
+                fonts: RefCell::default(),
+                log_brush: CreateSolidBrush(paint::colorref(view::CARD)),
+                log_read: Cell::new(0),
+                last_event: RefCell::default(),
+                shown_uptime: RefCell::default(),
+                test: Arc::default(),
                 controller: OnceCell::new(),
                 taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
                 told_about_tray: Cell::new(false),
@@ -168,12 +165,21 @@ pub fn run(argument: Option<&str>) {
                 ui.controller().turn_on(false);
             } else {
                 ShowWindow(window, SW_SHOW);
-                SetFocus(ui.toggle.get());
+                SetFocus(ui.control(view::TOGGLE));
             }
         });
 
         let mut msg = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            // A text box keeps the Tab key to itself; nobody could leave it.
+            if msg.message == WM_KEYDOWN
+                && msg.wParam == VK_TAB as usize
+                && GetDlgCtrlID(msg.hwnd) as usize == LOG_VIEW
+            {
+                let back = GetKeyState(VK_SHIFT as i32) < 0;
+                SetFocus(GetNextDlgTabItem(window, msg.hwnd, back as i32));
+                continue;
+            }
             if IsDialogMessageW(window, &msg) == 0 {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
@@ -251,6 +257,16 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wp: WPARAM, lp: LP
             with_ui(|ui| ui.draw_window(dc));
             EndPaint(window, &ps);
         }
+        // Everything is painted, in one go, by WM_PAINT.
+        WM_ERASEBKGND => return 1,
+        WM_CTLCOLORSTATIC => {
+            SetTextColor(wp as HDC, paint::colorref(view::TEXT));
+            SetBkColor(wp as HDC, paint::colorref(view::CARD));
+            return with_ui(|ui| ui.log_brush as LRESULT);
+        }
+        WM_SHOWWINDOW => with_ui(|ui| ui.shown(wp != 0)),
+        WM_TIMER => with_ui(|ui| ui.refresh()),
+        WM_TESTED => with_ui(|ui| ui.test_changed()),
         WM_STATUS => with_ui(|ui| ui.status_changed()),
         WM_SHOW => with_ui(|ui| ui.show()),
         WM_EXIT => with_ui(|ui| ui.exit()),
@@ -292,14 +308,23 @@ impl Ui {
         self.controller.get().map_or(Phase::Off, |c| c.status().phase)
     }
 
+    fn control(&self, id: usize) -> HWND {
+        // SAFETY: only looks up a child window.
+        unsafe { GetDlgItem(self.window.get(), id as i32) }
+    }
+
+    fn test(&self) -> MutexGuard<'_, Test> {
+        self.test.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     unsafe fn create(&self, window: HWND) {
         self.window.set(window);
-        let button = |id: usize, text: PCWSTR| {
+        let child = |class: PCWSTR, text: &str, style: u32, id: usize| {
             CreateWindowExW(
                 0,
-                w!("BUTTON"),
-                text,
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW as u32,
+                class,
+                wide(text).as_ptr(),
+                WS_CHILD | WS_TABSTOP | style,
                 0,
                 0,
                 0,
@@ -310,29 +335,22 @@ impl Ui {
                 null(),
             )
         };
-        self.toggle.set(button(TOGGLE, w!("Aç")));
-        self.autostart.set(button(AUTOSTART, w!("Bilgisayar açılınca başlat")));
-        self.log.set(button(LOG, w!("İşlemleri göster")));
+        for c in &CONTROLS {
+            child(w!("BUTTON"), c.text, BS_OWNERDRAW as u32, c.id);
+        }
+        let style = WS_VSCROLL | (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32;
+        let log = child(w!("EDIT"), "", style, LOG_VIEW);
+        SendMessageW(log, EM_SETLIMITTEXT, 0, 0); // no limit
+        SetWindowTheme(log, w!("DarkMode_Explorer"), null());
         self.set_dpi(GetDpiForWindow(window));
-    }
-
-    fn px(&self, v: i32) -> i32 {
-        v * self.dpi.get() as i32 / 96
-    }
-
-    fn rect(&self, [x, y, w, h]: [i32; 4]) -> RECT {
-        RECT { left: self.px(x), top: self.px(y), right: self.px(x + w), bottom: self.px(y + h) }
+        self.arrange();
     }
 
     unsafe fn set_dpi(&self, dpi: u32) {
         self.dpi.set(dpi);
-        for (font, size, weight) in [
-            (&self.title_font, 24, FW_SEMIBOLD),
-            (&self.text_font, 15, FW_NORMAL),
-            (&self.small_font, 13, FW_NORMAL),
-        ] {
-            let new = CreateFontW(
-                -self.px(size),
+        let font = |size: i32, weight: u32| {
+            CreateFontW(
+                -size * dpi as i32 / 96,
                 0,
                 0,
                 0,
@@ -346,28 +364,92 @@ impl Ui {
                 CLEARTYPE_QUALITY as u32,
                 0,
                 w!("Segoe UI"),
-            );
-            DeleteObject(font.replace(new));
+            )
+        };
+        let old = self.fonts.replace(Fonts {
+            title: font(26, FW_SEMIBOLD),
+            bold: font(15, FW_SEMIBOLD),
+            text: font(15, FW_NORMAL),
+            small: font(13, FW_NORMAL),
+        });
+        SendMessageW(self.control(LOG_VIEW), WM_SETFONT, self.fonts.borrow().small as WPARAM, 0);
+        for font in [old.title, old.bold, old.text, old.small] {
+            DeleteObject(font);
         }
-        for (button, place) in [(&self.toggle, R_TOGGLE), (&self.autostart, R_AUTOSTART), (&self.log, R_LOG)]
-        {
-            let r = self.rect(place);
-            MoveWindow(button.get(), r.left, r.top, r.right - r.left, r.bottom - r.top, 1);
+        let places = CONTROLS.iter().map(|c| (c.id, c.place)).chain([(LOG_VIEW, view::LOG_TEXT)]);
+        for (id, place) in places {
+            let r = view::scaled(dpi, place);
+            MoveWindow(self.control(id), r.left, r.top, r.right - r.left, r.bottom - r.top, 1);
         }
+    }
+
+    /// Shows the controls that belong to what is on the screen.
+    unsafe fn arrange(&self) {
+        let page = self.page.get();
+        for c in &CONTROLS {
+            let visible = c.page.is_none_or(|p| p == page)
+                && match c.id {
+                    view::RECONNECT => self.phase() != Phase::Off,
+                    view::COPY_TEST => matches!(*self.test(), Test::Done(_)),
+                    _ => true,
+                };
+            ShowWindow(self.control(c.id), if visible { SW_SHOW } else { SW_HIDE });
+        }
+        let log = self.control(LOG_VIEW);
+        ShowWindow(log, if page == Page::Log { SW_SHOW } else { SW_HIDE });
+        RedrawWindow(self.window.get(), null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
+    }
+
+    unsafe fn open_page(&self, page: Page) {
+        self.page.set(page);
+        self.arrange();
+        SendMessageW(self.control(LOG_VIEW), EM_SCROLLCARET, 0, 0);
     }
 
     unsafe fn command(&self, id: usize) {
         match id {
-            TOGGLE if self.phase() == Phase::Off => self.controller().turn_on(true),
-            TOGGLE => self.controller().turn_off(),
-            AUTOSTART => {
+            view::TOGGLE if self.phase() == Phase::Off => self.controller().turn_on(true),
+            view::TOGGLE => self.controller().turn_off(),
+            view::RECONNECT => {
+                self.controller().turn_off();
+                self.controller().turn_on(true);
+            }
+            view::AUTOSTART => {
                 if let Err(e) = autostart::set_enabled(!autostart::is_enabled()) {
                     self.error(&format!("Başlangıç ayarı değiştirilemedi: {e}"));
                 }
-                InvalidateRect(self.autostart.get(), null(), 0);
+                InvalidateRect(self.control(view::AUTOSTART), null(), 0);
             }
-            LOG => self.show_log(),
-            _ => {}
+            view::TEST => self.start_test(),
+            view::COPY_TEST => {
+                let report = match &*self.test() {
+                    Test::Done(reports) => probe::describe(reports),
+                    _ => return,
+                };
+                let title = concat!("ZerionDPI ", env!("CARGO_PKG_VERSION"), " bağlantı testi");
+                self.copy(&format!("{title}\n\n{report}\n").replace('\n', "\r\n"));
+            }
+            view::COPY_LOG => {
+                let log = self.control(LOG_VIEW);
+                SendMessageW(log, EM_SETSEL, 0, -1);
+                SendMessageW(log, WM_COPY, 0, 0);
+                let end = GetWindowTextLengthW(log);
+                SendMessageW(log, EM_SETSEL, end as WPARAM, end as LPARAM);
+            }
+            view::LOG_FOLDER => {
+                if let Some(folder) = log::default_path().and_then(|p| p.parent().map(PathBuf::from)) {
+                    self.open(&folder.display().to_string());
+                }
+            }
+            view::README => self.open_document("BENI OKU.txt"),
+            view::LICENSES => self.open_document("UCUNCU TARAF LISANSLARI.txt"),
+            view::REPORT_PROBLEM => self.open(&format!("{REPOSITORY}/issues/new")),
+            view::RELEASES => self.open(&format!("{REPOSITORY}/releases")),
+            _ => {
+                if let Some(page) = id.checked_sub(view::TAB).and_then(|i| Page::ALL.get(i)) {
+                    self.open_page(*page);
+                }
+            }
         }
     }
 
@@ -375,26 +457,123 @@ impl Ui {
         MessageBoxW(self.window.get(), wide(text).as_ptr(), w!("ZerionDPI"), MB_ICONWARNING);
     }
 
-    /// Opens a console window that follows the log.
-    unsafe fn show_log(&self) {
-        const CREATE_NEW_CONSOLE: u32 = 0x10;
-        let opened = std::env::current_exe().and_then(|exe| {
-            let cli = exe.with_file_name("ZerionDPI-cli.exe");
-            Command::new(cli).arg("log").creation_flags(CREATE_NEW_CONSOLE).spawn()
-        });
-        if let Err(e) = opened {
-            self.error(&format!("İşlem penceresi açılamadı: {e}"));
+    /// Opens a file, folder or address with the program Windows has for it.
+    unsafe fn open(&self, what: &str) {
+        let file = wide(what);
+        let result =
+            ShellExecuteW(self.window.get(), w!("open"), file.as_ptr(), null(), null(), SW_SHOWNORMAL);
+        if result as isize <= 32 {
+            self.error(&format!("Açılamadı: {what}"));
         }
+    }
+
+    /// The documents are installed next to the program.
+    unsafe fn open_document(&self, name: &str) {
+        if let Ok(exe) = std::env::current_exe() {
+            self.open(&exe.with_file_name(name).display().to_string());
+        }
+    }
+
+    unsafe fn copy(&self, text: &str) {
+        const CF_UNICODETEXT: u32 = 13;
+        let text = wide(text);
+        if OpenClipboard(self.window.get()) == 0 {
+            return self.error("Panoyu başka bir program kullanıyor, yeniden dene.");
+        }
+        EmptyClipboard();
+        let memory = GlobalAlloc(GMEM_MOVEABLE, text.len() * 2);
+        let to = if memory.is_null() { null_mut() } else { GlobalLock(memory) };
+        if !to.is_null() {
+            std::ptr::copy_nonoverlapping(text.as_ptr(), to.cast(), text.len());
+            GlobalUnlock(memory);
+            SetClipboardData(CF_UNICODETEXT, memory); // owns the memory now
+        }
+        CloseClipboard();
+    }
+
+    /// Tries every method in the background. The connection in use is left
+    /// alone.
+    unsafe fn start_test(&self) {
+        if matches!(*self.test(), Test::Running) {
+            return;
+        }
+        *self.test() = Test::Running;
+        let (test, window) = (self.test.clone(), self.window.get() as isize);
+        std::thread::spawn(move || {
+            let mut methods = vec![Strategy::Direct];
+            methods.extend(Strategy::BYPASS);
+            let reports = probe::run(&Resolver::default(), &methods);
+            let best = probe::best(&reports[1..]).map_or("yok", |b| b.strategy.name());
+            log::line(format_args!("Bağlantı testi bitti, en uygun yöntem: {best}"));
+            *test.lock().unwrap_or_else(|e| e.into_inner()) = Test::Done(reports);
+            PostMessageW(window as HWND, WM_TESTED, 0, 0);
+        });
+        self.test_changed();
+    }
+
+    unsafe fn test_changed(&self) {
+        let text = match *self.test() {
+            Test::NotRun => w!("Testi başlat"),
+            Test::Running => w!("Deneniyor..."),
+            Test::Done(_) => w!("Yeniden dene"),
+        };
+        SetWindowTextW(self.control(view::TEST), text);
+        self.arrange();
     }
 
     unsafe fn status_changed(&self) {
         let name = if self.phase() == Phase::Off { w!("Aç") } else { w!("Kapat") };
-        SetWindowTextW(self.toggle.get(), name); // read by screen readers
-        InvalidateRect(self.toggle.get(), null(), 0);
-        let mut text = self.rect(R_TITLE);
-        text.bottom = self.rect(R_DETAIL).bottom;
-        InvalidateRect(self.window.get(), &text, 1);
+        SetWindowTextW(self.control(view::TOGGLE), name);
+        self.arrange();
         self.tray(NIM_MODIFY, None);
+    }
+
+    /// The panel keeps itself up to date only while it is open.
+    unsafe fn shown(&self, visible: bool) {
+        if visible {
+            SetTimer(self.window.get(), TIMER, 500, None);
+            self.refresh();
+        } else {
+            KillTimer(self.window.get(), TIMER);
+        }
+    }
+
+    unsafe fn refresh(&self) {
+        let new_lines = self.read_log();
+        let running = self.controller.get().and_then(|c| c.status().running);
+        let uptime = running.map(|(_, since)| view::uptime(since.elapsed())).unwrap_or_default();
+        let new_uptime = *self.shown_uptime.borrow() != uptime;
+        if new_uptime {
+            self.shown_uptime.replace(uptime);
+        }
+        if self.page.get() == Page::Status && (new_lines || new_uptime) {
+            InvalidateRect(self.window.get(), null(), 0);
+        }
+    }
+
+    /// Adds what is new in the log file to the log page.
+    unsafe fn read_log(&self) -> bool {
+        let view = self.control(LOG_VIEW);
+        let (mut from, mut to) = (0u32, 0u32);
+        SendMessageW(view, EM_GETSEL, &raw mut from as WPARAM, &raw mut to as LPARAM);
+        if from != to {
+            return false; // being copied by hand; adding text would undo it
+        }
+        let Some(mut file) = log::default_path().and_then(|p| File::open(p).ok()) else { return false };
+        let start = self.log_read.get();
+        if file.metadata().is_ok_and(|m| m.len() < start) {
+            SetWindowTextW(view, w!("")); // the file started over
+        }
+        let mut new = Vec::new();
+        let Ok(end) = log::copy_new(&mut file, start, &mut new) else { return false };
+        self.log_read.set(end);
+        let text = String::from_utf8_lossy(&new);
+        let Some(last) = text.lines().rfind(|l| !l.trim().is_empty()) else { return false };
+        self.last_event.replace(last.to_owned());
+        let length = GetWindowTextLengthW(view);
+        SendMessageW(view, EM_SETSEL, length as WPARAM, length as LPARAM);
+        SendMessageW(view, EM_REPLACESEL, 0, wide(&text).as_ptr() as LPARAM);
+        true
     }
 
     unsafe fn show(&self) {
@@ -440,9 +619,9 @@ impl Ui {
     unsafe fn tray_menu(&self) {
         let menu = CreatePopupMenu();
         let toggle = if self.phase() == Phase::Off { w!("Aç") } else { w!("Kapat") };
-        AppendMenuW(menu, MF_STRING, TOGGLE, toggle);
+        AppendMenuW(menu, MF_STRING, view::TOGGLE, toggle);
         AppendMenuW(menu, MF_STRING, MENU_SHOW, w!("Pencereyi göster"));
-        AppendMenuW(menu, MF_STRING, LOG, w!("İşlemleri göster"));
+        AppendMenuW(menu, MF_STRING, MENU_LOG, w!("Günlüğü göster"));
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING, MENU_EXIT, w!("Çıkış"));
         let mut at = POINT { x: 0, y: 0 };
@@ -454,84 +633,56 @@ impl Ui {
         DestroyMenu(menu);
         match chosen as usize {
             MENU_SHOW => self.show(),
+            MENU_LOG => {
+                self.open_page(Page::Log);
+                self.show();
+            }
             MENU_EXIT => self.exit(),
             id => self.command(id),
         }
     }
 
-    unsafe fn draw_window(&self, dc: HDC) {
+    fn with_view(&self, draw: impl FnOnce(&View)) {
         let Some(controller) = self.controller.get() else { return };
-        let status = controller.status();
-        let title = match status.phase {
-            Phase::Off => "Kapalı",
-            Phase::Starting => "Açılıyor",
-            Phase::On => "Açık",
-            Phase::Failed => "Bağlanamadı",
-        };
-        let c = Canvas::new(dc);
-        let one_line = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
-        c.text(title, &self.rect(R_TITLE), self.title_font.get(), TEXT, one_line);
-        let wrapped = DT_CENTER | DT_WORDBREAK | DT_NOPREFIX;
-        c.text(&status.detail, &self.rect(R_DETAIL), self.text_font.get(), MUTED, wrapped);
-        let note = "Yalnızca Discord'u etkiler.\nKapatınca Discord da kapanır.";
-        c.text(note, &self.rect(R_NOTE), self.small_font.get(), MUTED, wrapped);
+        draw(&View {
+            page: self.page.get(),
+            status: &controller.status(),
+            test: &self.test(),
+            last_event: &self.last_event.borrow(),
+            autostart: autostart::is_enabled(),
+            fonts: &self.fonts.borrow(),
+            dpi: self.dpi.get(),
+        });
+    }
+
+    /// Draws into memory first, so that nothing flickers.
+    unsafe fn draw_window(&self, dc: HDC) {
+        let mut r: RECT = std::mem::zeroed();
+        GetClientRect(self.window.get(), &mut r);
+        let memory = CreateCompatibleDC(dc);
+        let bitmap = CreateCompatibleBitmap(dc, r.right, r.bottom);
+        let old = SelectObject(memory, bitmap);
+        {
+            let c = Canvas::new(memory);
+            c.fill_rect(&r, view::BACKGROUND);
+            self.with_view(|v| v.draw(&c));
+        }
+        BitBlt(dc, 0, 0, r.right, r.bottom, memory, 0, 0, SRCCOPY);
+        SelectObject(memory, old);
+        DeleteObject(bitmap);
+        DeleteDC(memory);
     }
 
     unsafe fn draw_button(&self, item: &DRAWITEMSTRUCT) {
-        let (dc, r) = (item.hDC, item.rcItem);
-        let background = CreateSolidBrush(paint::colorref(BACKGROUND));
-        FillRect(dc, &r, background);
-        DeleteObject(background);
-
-        let c = Canvas::new(dc);
-        let s = |v: f32| v * self.dpi.get() as f32 / 96.0;
-        let pressed = item.itemState & ODS_SELECTED != 0;
-        let focused = item.itemState & ODS_FOCUS != 0 && item.itemState & ODS_NOFOCUSRECT == 0;
-        let middle = (r.bottom as f32 / 2.0, r.right as f32 / 2.0);
-
-        if item.CtlID as usize == TOGGLE {
-            let color = match self.phase() {
-                Phase::Off => GREY,
-                Phase::Starting => AMBER,
-                Phase::On => GREEN,
-                Phase::Failed => RED,
-            };
-            let (y, x) = middle;
-            if focused {
-                c.arc((x, y), s(61.0), (0.0, 360.0), s(2.0), FOCUS);
-            }
-            c.circle(x, y, s(if pressed { 53.0 } else { 56.0 }), color);
-            c.arc((x, y), s(22.0), (-50.0, 280.0), s(6.0), TEXT);
-            c.line((x, y - s(29.0)), (x, y - s(3.0)), s(6.0), TEXT);
-            return;
-        }
-
-        c.fill_rounded(&r, s(10.0), if pressed { CARD_PRESSED } else { CARD });
-        if focused {
-            c.outline_rounded(&r, s(10.0), s(2.0), FOCUS);
-        }
-        let mut label = r;
-        label.left += self.px(16);
-        let format = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
-        let right = r.right as f32 - s(16.0);
-        let y = middle.0;
-        if item.CtlID as usize == AUTOSTART {
-            c.text("Bilgisayar açılınca başlat", &label, self.text_font.get(), TEXT, format);
-            let on = autostart::is_enabled();
-            let track = RECT {
-                left: (right - s(40.0)) as i32,
-                top: (y - s(11.0)) as i32,
-                right: right as i32,
-                bottom: (y + s(11.0)) as i32,
-            };
-            c.fill_rounded(&track, s(10.5), if on { GREEN } else { GREY });
-            let knob = if on { right - s(11.5) } else { right - s(29.0) };
-            c.circle(knob, y - 0.5, s(8.0), TEXT);
-        } else {
-            c.text("İşlemleri göster", &label, self.text_font.get(), TEXT, format);
-            let (x, d) = (right - s(6.0), s(5.0));
-            c.line((x - d, y - d), (x, y), s(2.0), MUTED);
-            c.line((x, y), (x - d, y + d), s(2.0), MUTED);
-        }
+        let Some(control) = CONTROLS.iter().find(|c| c.id == item.CtlID as usize) else { return };
+        let mut text = [0u16; 64];
+        let length = GetWindowTextW(item.hwndItem, text.as_mut_ptr(), text.len() as i32);
+        let text = String::from_utf16_lossy(&text[..length as usize]);
+        let state = ButtonState {
+            pressed: item.itemState & ODS_SELECTED != 0,
+            focused: item.itemState & ODS_FOCUS != 0 && item.itemState & ODS_NOFOCUSRECT == 0,
+        };
+        let c = Canvas::new(item.hDC);
+        self.with_view(|v| v.draw_button(&c, control, &text, &item.rcItem, state));
     }
 }

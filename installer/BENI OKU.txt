@@ -19,28 +19,24 @@ KURULUM
 
 KULLANIM
 --------
-- ZerionDPI'ı aç ve büyük düğmeye bas. Discord açılır. Zaten açıksa bir kez
+- ZerionDPI'ı aç ve "Aç" düğmesine bas. Discord açılır. Zaten açıksa bir kez
   kapanıp yeniden açılır; görüşmedeysen önce görüşmeyi bitir.
 - Pencereyi kapatınca ZerionDPI saatin yanındaki simgede çalışmaya devam
   eder. Tamamen kapatmak için simgeye sağ tıklayıp "Çıkış" de.
-- "Bilgisayar açılınca başlat" açıksa Discord'u her zamanki simgesinden
-  açman yeterli.
-- Düğmeye tekrar basınca ZerionDPI ile birlikte Discord da kapanır.
+- Ayarlar sayfasında "Bilgisayar açılınca başlat" açıksa Discord'u her
+  zamanki simgesinden açman yeterli.
+- "Kapat" düğmesi ZerionDPI ile birlikte Discord'u da kapatır.
 
 
 SORUN ÇIKARSA
 -------------
-- ZerionDPI'ı kapatıp aç.
-- Discord hâlâ açılmıyorsa Başlat menüsünden Komut İstemi'ni aç ve bunu
-  çalıştır:
-
-  "%LOCALAPPDATA%\Programs\ZerionDPI\ZerionDPI-cli.exe" check
-
-  "Hiçbir yöntem çalışmadı" yazıyorsa yöntem senin internet sağlayıcında
-  tutmuyor demektir.
-- Sorunu bildirirken bu komutun çıktısını ve şu dosyayı ekle:
-  %LOCALAPPDATA%\ZerionDPI\islemler.log
-  Bu dosya ZerionDPI her açıldığında baştan başlar, önce kopyasını al.
+- Durum sayfasında "Yeniden bağlan" düğmesine bas.
+- Discord hâlâ açılmıyorsa Bağlantı testi sayfasında "Testi başlat" düğmesine
+  bas. İnternetin çalışıyor ama hiçbir yöntem çalışmıyorsa yöntemler senin
+  internet sağlayıcında tutmuyor demektir.
+- Sorunu bildirirken Bağlantı testi sayfasında "Raporu kopyala", Günlük
+  sayfasında "Günlüğü kopyala" düğmesine basıp ikisini de ekle. Günlük
+  ZerionDPI her açıldığında baştan başlar; önce günlüğü kopyala.
   Bildirim adresi: https://github.com/borancakirca/ZerionDPI/issues
 
 
