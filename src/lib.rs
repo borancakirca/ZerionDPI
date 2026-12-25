@@ -12,4 +12,4 @@ pub mod net;
 pub mod probe;
 pub mod proxy;
 pub mod tls;
-mod updates;
+pub mod updates;

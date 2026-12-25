@@ -1,5 +1,7 @@
 # Installs ZerionDPI and the real Discord on a throwaway machine, imitates the
 # DNS block, and checks that Discord opens and that nothing else changes.
+# -Fresh: Discord is installed for the first time while ZerionDPI is on.
+param([switch]$Fresh)
 $ErrorActionPreference = 'Stop'
 $out = New-Item -ItemType Directory out -Force
 $app = "$env:LOCALAPPDATA\Programs\ZerionDPI"
@@ -50,10 +52,18 @@ function Computer-State {
 
 # --- Discord, then the block
 Invoke-WebRequest 'https://discord.com/api/downloads/distributions/app/installers/latest?channel=stable&platform=win&arch=x64' -OutFile "$env:TEMP\DiscordSetup.exe"
-Start-Process "$env:TEMP\DiscordSetup.exe" -ArgumentList '-s'
-Check 'Discord kuruldu' (Until 90 { Test-Path "$env:LOCALAPPDATA\Discord\app-*\Discord.exe" })
-Start-Sleep 8
-Get-Process Discord, Update, DiscordSetup -EA 0 | Stop-Process -Force
+function Install-Discord {
+  Start-Process "$env:TEMP\DiscordSetup.exe" -ArgumentList '-s'
+  Check 'Discord kuruldu' (Until 90 { Test-Path "$env:LOCALAPPDATA\Discord\app-*\Discord.exe" })
+}
+if (-not $Fresh) {
+  Install-Discord
+  Check 'Discord engelsizken acildi' (Until 90 { (Discord-Status) -match 'launching' })
+  Start-Sleep 5
+  Get-Process Discord, Update -EA 0 | Stop-Process -Force
+  Start-Sleep 1
+  Remove-Item "$env:APPDATA\discord\logs\*.log" -EA 0
+}
 $blocked = 'discord.com', 'updates.discord.com', 'gateway.discord.gg', 'cdn.discordapp.com', 'media.discordapp.net',
   'dl.discordapp.net', 'dl2.discordapp.net', 'stable.dl2.discordapp.net', 'discordapp.com', 'remote-auth-gateway.discord.gg'
 Add-Content "$env:WINDIR\System32\drivers\etc\hosts" ("`r`n" + (($blocked | ForEach-Object { "127.0.0.1 $_" }) -join "`r`n"))
@@ -70,14 +80,15 @@ Check 'Motor acildi' (Until 30 { (Test-Path $log) -and (Select-String 'ZerionDPI
 Check 'Acilista Discord kendiliginden acilmadi' (-not (Discord-Main))
 
 # --- Discord opened from its own icon
-Start-Process "$env:LOCALAPPDATA\Discord\Update.exe" -ArgumentList '--processStart', 'Discord.exe'
-Check 'Discord ZerionDPI ile baglandi' (Until 30 { (Discord-Main).CommandLine -match '--proxy-server=https=127.0.0.1:' })
+if ($Fresh) { Install-Discord } else { Start-Process "$env:LOCALAPPDATA\Discord\Update.exe" -ArgumentList '--processStart', 'Discord.exe' }
+Check 'Discord ZerionDPI ile baglandi' (Until 60 { (Discord-Main).CommandLine -match '--proxy-server=https=127.0.0.1:' })
 Check 'Guncelleyici engeli asti' (Until 90 { (Discord-Status) -match 'launching' })
-Check 'Discord sohbet sunucusuna ulasti' (Until 60 { Select-String 'gateway.discord.gg bağlandı' $log -Encoding utf8 })
+Check 'Discord sohbet sunucusuna ulasti' (Until 60 { Select-String 'gateway\S*.discord.gg bağlandı' $log -Encoding utf8 })
 Start-Process "$app\ZerionDPI.exe"
 Start-Sleep 6
 Shot 'acik'
 "son guncelleyici durumu: $(Discord-Status)"
+Copy-Item $log "$out\islemler-1.log"
 Click 103
 Start-Sleep 4
 Shot 'islemler'

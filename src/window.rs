@@ -55,13 +55,13 @@ const GREY: Color = 0x4a5160;
 const FOCUS: Color = 0x8ab4ff;
 
 // Layout in 96 dpi pixels: left, top, width, height.
-const SIZE: (i32, i32) = (340, 424);
+const SIZE: (i32, i32) = (340, 432);
 const R_TOGGLE: [i32; 4] = [106, 28, 128, 128];
 const R_TITLE: [i32; 4] = [20, 168, 300, 34];
 const R_DETAIL: [i32; 4] = [28, 204, 284, 40];
 const R_AUTOSTART: [i32; 4] = [20, 260, 300, 48];
 const R_LOG: [i32; 4] = [20, 318, 300, 48];
-const R_NOTE: [i32; 4] = [20, 382, 300, 24];
+const R_NOTE: [i32; 4] = [20, 378, 300, 40];
 
 struct Ui {
     window: Cell<HWND>,
@@ -473,8 +473,8 @@ impl Ui {
         c.text(title, &self.rect(R_TITLE), self.title_font.get(), TEXT, one_line);
         let wrapped = DT_CENTER | DT_WORDBREAK | DT_NOPREFIX;
         c.text(&status.detail, &self.rect(R_DETAIL), self.text_font.get(), MUTED, wrapped);
-        let note = "Yalnızca Discord'u etkiler. Kapatınca Discord da kapanır.";
-        c.text(note, &self.rect(R_NOTE), self.small_font.get(), MUTED, one_line);
+        let note = "Yalnızca Discord'u etkiler.\nKapatınca Discord da kapanır.";
+        c.text(note, &self.rect(R_NOTE), self.small_font.get(), MUTED, wrapped);
     }
 
     unsafe fn draw_button(&self, item: &DRAWITEMSTRUCT) {

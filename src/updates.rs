@@ -10,7 +10,8 @@ use crate::log;
 use crate::net::SplitStream;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 pub type Upstream = native_tls::TlsStream<SplitStream>;
 
@@ -21,6 +22,34 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_HEAD: usize = 32 * 1024;
 const MAX_REWRITTEN: u64 = 16 * 1024 * 1024;
 
+/// Time to unpack a download before the next one or a restart.
+const SETTLE: Duration = Duration::from_secs(10);
+
+/// Downloads under way, and when the last one ended.
+static DOWNLOADS: Mutex<(usize, Option<Instant>)> = Mutex::new((0, None));
+
+struct Download;
+
+impl Download {
+    fn begin() -> Download {
+        DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner()).0 += 1;
+        Download
+    }
+}
+
+impl Drop for Download {
+    fn drop(&mut self) {
+        let mut d = DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
+        *d = (d.0 - 1, Some(Instant::now()));
+    }
+}
+
+/// Whether Discord is installing an update and should not be interrupted.
+pub fn in_progress() -> bool {
+    let (active, ended) = *DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
+    active > 0 || ended.is_some_and(|t| t.elapsed() < SETTLE)
+}
+
 pub fn handle(
     mut client: TcpStream,
     request: &str,
@@ -30,6 +59,7 @@ pub fn handle(
     let Some(target) = parse(request, &base) else {
         return reply(&mut client, "404 Not Found");
     };
+    let _download = (target.host != UPDATE_SERVER).then(Download::begin);
     let mut server = match open(&target.host) {
         Ok(s) => s,
         Err(e) => {
@@ -298,6 +328,15 @@ mod tests {
         );
         let got = answered(&chunked);
         assert!(got.ends_with(&want) && !got.contains("chunked"));
+    }
+
+    #[test]
+    fn knows_when_an_update_is_being_installed() {
+        assert!(!in_progress());
+        let d = Download::begin();
+        assert!(in_progress());
+        drop(d);
+        assert!(in_progress()); // still unpacking
     }
 
     #[test]

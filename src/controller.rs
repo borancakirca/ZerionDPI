@@ -3,7 +3,7 @@
 
 use crate::discord::{self, Discord};
 use crate::engine::{Engine, DEFAULT_PORT};
-use crate::log;
+use crate::{log, updates};
 use std::net::TcpListener;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -218,6 +218,9 @@ impl Worker {
 
     /// Restarts a Discord that is running without us.
     fn connect(&mut self, app: Discord, port: u16) {
+        if updates::in_progress() {
+            return self.set(Phase::On, "Discord güncelleniyor...");
+        }
         self.restarts.retain(|t| t.elapsed() < RESTART_WINDOW);
         if self.restarts.len() >= MAX_RESTARTS {
             return self.set(Phase::On, "Discord bağlanamadı. ZerionDPI'ı kapatıp aç.");

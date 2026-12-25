@@ -37,19 +37,39 @@ jobs:
           name: ZerionDPI-Setup
           path: dist/ZerionDPI-Setup.exe
           if-no-files-found: error
+
+  discord:
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: installed
+            args: ""
+          - name: fresh
+            args: "-Fresh"
+    name: discord (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ZerionDPI-Setup
+          path: dist
       - name: Test with the real Discord
-        run: ./.github/scripts/windows-test.ps1
+        run: ./.github/scripts/windows-test.ps1 ${{ matrix.args }}
       - if: always()
-        run: Copy-Item "$env:LOCALAPPDATA\ZerionDPI\*.log", "$env:APPDATA\discord\logs\*.log" out -EA 0; exit 0
+        run: Copy-Item "$env:APPDATA\discord\logs\*.log" out -EA 0; exit 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: test-output
+          name: test-${{ matrix.name }}
           path: out
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: windows
+    needs: [windows, discord]
     runs-on: ubuntu-latest
     permissions:
       contents: write
