@@ -1,5 +1,5 @@
 //! What ZerionDPI is doing, in plain lines: to the console for the command
-//! line tool, to a small file for the app (shown by "İşlemleri göster").
+//! line tool, to a small file for the app (shown on its "Günlük" page).
 
 use std::fmt::Arguments;
 use std::fs::{File, OpenOptions};
