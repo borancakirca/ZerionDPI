@@ -52,8 +52,12 @@ pub struct SplitStream {
 }
 
 impl SplitStream {
-    pub fn new(tcp: TcpStream, strategy: Strategy) -> Self {
+    fn new(tcp: TcpStream, strategy: Strategy) -> Self {
         SplitStream { tcp, strategy, pending: Some(Vec::new()) }
+    }
+
+    pub fn set_timeout(&self, timeout: Duration) -> io::Result<()> {
+        self.tcp.set_read_timeout(Some(timeout))
     }
 }
 
@@ -80,4 +84,18 @@ impl Write for SplitStream {
     fn flush(&mut self) -> io::Result<()> {
         self.tcp.flush()
     }
+}
+
+/// Opens a certificate-checked TLS connection to `host`.
+pub fn connect_tls(
+    host: &str,
+    addrs: &[SocketAddr],
+    strategy: Strategy,
+    timeout: Duration,
+) -> io::Result<native_tls::TlsStream<SplitStream>> {
+    let tcp = connect(addrs)?;
+    tcp.set_read_timeout(Some(timeout))?;
+    tcp.set_write_timeout(Some(timeout))?;
+    let tls = native_tls::TlsConnector::new().map_err(io::Error::other)?;
+    tls.connect(host, SplitStream::new(tcp, strategy)).map_err(|e| io::Error::other(e.to_string()))
 }

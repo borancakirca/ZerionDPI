@@ -13,6 +13,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
@@ -22,12 +23,29 @@ jobs:
       - run: cargo build --locked --release
       # Discord is not blocked here; this checks that the split handshakes
       # really work with the Windows TLS and socket stack.
-      - run: ./target/release/ZerionDPI.exe check
+      - run: ./target/release/ZerionDPI-cli.exe check
+      - name: Build the installer
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y }
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ($env:GITHUB_REF -like 'refs/tags/*' -and $env:GITHUB_REF_NAME -ne "v$version") { throw "Tag is not v$version" }
+          & $iscc /Qp "/DVersion=$version" installer\ZerionDPI.iss
+          if ($LASTEXITCODE) { throw 'Inno Setup failed' }
       - uses: actions/upload-artifact@v4
         with:
-          name: ZerionDPI-windows-x64
-          path: target/release/ZerionDPI.exe
+          name: ZerionDPI-Setup
+          path: dist/ZerionDPI-Setup.exe
           if-no-files-found: error
+      - name: Test with the real Discord
+        run: ./.github/scripts/windows-test.ps1
+      - if: always()
+        run: Copy-Item "$env:LOCALAPPDATA\ZerionDPI\*.log", "$env:APPDATA\discord\logs\*.log" out -EA 0; exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-output
+          path: out
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -38,9 +56,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: ZerionDPI-windows-x64
-      - run: sha256sum ZerionDPI.exe > ZerionDPI.exe.sha256
-      - run: gh release create "$TAG" ZerionDPI.exe ZerionDPI.exe.sha256 --repo "$GITHUB_REPOSITORY" --generate-notes
+          name: ZerionDPI-Setup
+      - run: sha256sum ZerionDPI-Setup.exe > ZerionDPI-Setup.exe.sha256
+      - run: gh release create "$TAG" ZerionDPI-Setup.exe ZerionDPI-Setup.exe.sha256 --repo "$GITHUB_REPOSITORY" --title "ZerionDPI $TAG" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}

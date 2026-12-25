@@ -1,0 +1,88 @@
+//! Turns the bypass on and off.
+
+use crate::dns::Resolver;
+use crate::proxy::Proxy;
+use crate::tls::Strategy;
+use crate::{log, net, probe};
+use std::io;
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+pub const DEFAULT_PORT: u16 = 18650;
+
+pub struct Engine {
+    proxy: Arc<Proxy>,
+    addr: SocketAddr,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Engine {
+    /// Finds a method that works here (unless one is given) and starts
+    /// accepting connections on `listener`.
+    pub fn start(listener: TcpListener, method: Option<Strategy>, verbose: bool) -> Result<Engine, String> {
+        let dns = Resolver::default();
+        let method = match method {
+            Some(m) => m,
+            None => pick_method(&dns)?,
+        };
+        let lookup = move |host: &str, port| net::discord_addrs(&dns, host, port);
+        Self::serve(listener, Proxy::new(Box::new(lookup), method, verbose)).map_err(|e| e.to_string())
+    }
+
+    fn serve(listener: TcpListener, proxy: Arc<Proxy>) -> io::Result<Engine> {
+        let addr = listener.local_addr()?;
+        let server = proxy.clone();
+        let thread = std::thread::Builder::new().spawn(move || server.serve(listener))?;
+        Ok(Engine { proxy, addr, thread: Some(thread) })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.addr.port()
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.proxy.stop();
+        // Wake the accept loop so that it notices and frees the port.
+        if TcpStream::connect_timeout(&self.addr, Duration::from_secs(1)).is_ok() {
+            if let Some(t) = self.thread.take() {
+                let _ = t.join();
+            }
+        }
+    }
+}
+
+fn pick_method(dns: &Resolver) -> Result<Strategy, String> {
+    log!("Bağlantı test ediliyor...");
+    let reports = probe::run(dns, &Strategy::BYPASS);
+    let total = probe::HOSTS.len();
+    for r in &reports {
+        log!("  {:<18} {}/{total} Discord sunucusu açık", r.strategy.name(), r.passed());
+    }
+    let best = probe::best(&reports).ok_or("Discord'a ulaşılamadı. İnternet bağlantını kontrol et.")?;
+    log!("Seçilen yöntem: {}", best.strategy.name());
+    Ok(best.strategy)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn can_be_switched_off_and_on_again_on_the_same_port() {
+        let mut addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
+        for _ in 0..3 {
+            let listener = TcpListener::bind(addr).unwrap();
+            let lookup = |_: &str, _| Err(io::Error::other("unused"));
+            let engine =
+                Engine::serve(listener, Proxy::new(Box::new(lookup), Strategy::Record, false)).unwrap();
+            addr = engine.addr;
+            assert!(TcpStream::connect(addr).is_ok());
+            drop(engine);
+            assert!(TcpStream::connect(addr).is_err());
+        }
+    }
+}

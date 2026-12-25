@@ -1,8 +1,8 @@
 //! The local HTTPS (CONNECT) proxy that only Discord is told about.
 
 use crate::hosts::is_discord;
-use crate::net;
 use crate::tls::{self, Strategy};
+use crate::{log, net, updates};
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
@@ -22,7 +22,7 @@ pub struct Proxy {
     preferred: Strategy,
     /// Methods that worked for hosts where the preferred one did not.
     learned: Mutex<HashMap<String, Strategy>>,
-    app_seen: AtomicBool,
+    stopped: AtomicBool,
     verbose: bool,
 }
 
@@ -32,29 +32,31 @@ impl Proxy {
             lookup,
             preferred,
             learned: Mutex::default(),
-            app_seen: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
             verbose,
         })
     }
 
-    /// Whether Discord's main window (not just its updater) has connected.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn app_seen(&self) -> bool {
-        self.app_seen.load(Ordering::Relaxed)
+    /// Makes `serve` return after the next incoming connection.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
     }
 
     pub fn serve(self: Arc<Self>, listener: TcpListener) {
         for client in listener.incoming() {
+            if self.stopped.load(Ordering::SeqCst) {
+                return;
+            }
             match client {
                 Ok(client) => {
                     let proxy = self.clone();
                     let spawned = thread::Builder::new().stack_size(256 * 1024).spawn(move || {
                         if let Err(e) = proxy.handle(client) {
-                            proxy.log(format_args!("bağlantı kapandı: {e}"));
+                            proxy.log(format_args!("Bağlantı kapandı: {e}"));
                         }
                     });
                     if let Err(e) = spawned {
-                        eprintln!("Yeni bağlantı açılamadı: {e}");
+                        log!("Yeni bağlantı açılamadı: {e}");
                     }
                 }
                 Err(_) => thread::sleep(Duration::from_millis(50)),
@@ -64,7 +66,7 @@ impl Proxy {
 
     fn log(&self, msg: std::fmt::Arguments) {
         if self.verbose {
-            println!("  {msg}");
+            log!("{msg}");
         }
     }
 
@@ -73,13 +75,8 @@ impl Proxy {
         client.set_read_timeout(Some(REQUEST_TIMEOUT))?;
         let request = read_request(&mut client)?;
         let Some((host, port)) = connect_target(&request) else {
-            return client.write_all(
-                b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            );
+            return updates::handle(client, &request, |host| self.open_tls(host));
         };
-        if request.contains("Electron/") || request.contains("Chrome/") {
-            self.app_seen.store(true, Ordering::Relaxed);
-        }
 
         if !is_discord(&host) {
             // Embeds, fonts and so on: passed through untouched.
@@ -89,7 +86,7 @@ impl Proxy {
                 Err(e) => return refuse(&mut client, e),
             };
             client.write_all(ESTABLISHED)?;
-            self.log(format_args!("{host}:{port} (dokunulmadı)"));
+            self.log(format_args!("{host} bağlandı (Discord adresi değil, dokunulmadı)"));
             return relay(client, server);
         }
 
@@ -103,9 +100,37 @@ impl Proxy {
             return Ok(());
         }
         let (server, answer, used) = self.open(&host, &addrs, &hello)?;
-        self.log(format_args!("{host}:{port} ({})", used.name()));
+        self.log(format_args!("{host} bağlandı (yöntem: {})", used.name()));
         client.write_all(&answer)?;
         relay(client, server)
+    }
+
+    /// Every method, starting with the one most likely to work for `host`.
+    fn methods(&self, host: &str) -> impl Iterator<Item = Strategy> {
+        let first = self.learned.lock().unwrap().get(host).copied().unwrap_or(self.preferred);
+        std::iter::once(first).chain(Strategy::BYPASS.into_iter().filter(move |&s| s != first))
+    }
+
+    fn remember(&self, host: &str, strategy: Strategy) {
+        self.learned.lock().unwrap().insert(host.to_owned(), strategy);
+    }
+
+    /// Our own connection to a Discord server, for update requests.
+    fn open_tls(&self, host: &str) -> io::Result<updates::Upstream> {
+        let addrs = (self.lookup)(host, 443)?;
+        let mut last = io::Error::other("no method");
+        for (i, strategy) in self.methods(host).enumerate() {
+            match net::connect_tls(host, &addrs, strategy, HELLO_TIMEOUT) {
+                Ok(s) => {
+                    if i > 0 {
+                        self.remember(host, strategy);
+                    }
+                    return Ok(s);
+                }
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
     }
 
     /// Tries methods until the server answers the hello. The client has seen
@@ -116,21 +141,22 @@ impl Proxy {
         addrs: &[SocketAddr],
         hello: &[u8],
     ) -> io::Result<(TcpStream, Vec<u8>, Strategy)> {
-        let first = self.learned.lock().unwrap().get(host).copied().unwrap_or(self.preferred);
-        let rest = Strategy::BYPASS.into_iter().filter(|&s| s != first);
         let mut last = io::Error::other("no method");
-        for strategy in std::iter::once(first).chain(rest) {
+        for (i, strategy) in self.methods(host).enumerate() {
             // If the server can not even be reached, no method will help.
             let server = net::connect(addrs)?;
             match exchange_hello(server, hello, strategy) {
                 Ok((server, answer)) => {
-                    if strategy != first {
-                        self.learned.lock().unwrap().insert(host.to_owned(), strategy);
+                    if i > 0 {
+                        self.remember(host, strategy);
                     }
                     return Ok((server, answer, strategy));
                 }
                 Err(e) => {
-                    self.log(format_args!("{host}: {} olmadı ({e})", strategy.name()));
+                    self.log(format_args!(
+                        "{host}: {} yöntemi tutmadı ({e}), sıradaki deneniyor",
+                        strategy.name()
+                    ));
                     last = e;
                 }
             }
@@ -304,12 +330,12 @@ mod tests {
     }
 
     #[test]
-    fn refuses_anything_but_connect() {
+    fn refuses_requests_that_are_not_for_updates() {
         let mut c = TcpStream::connect(start("127.0.0.1:1".parse().unwrap(), Strategy::Record)).unwrap();
         c.write_all(b"GET http://discord.com/ HTTP/1.1\r\n\r\n").unwrap();
         let mut answer = String::new();
         c.read_to_string(&mut answer).unwrap();
-        assert!(answer.starts_with("HTTP/1.1 405"));
+        assert!(answer.starts_with("HTTP/1.1 404"));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! certificate-checked HTTPS requests to Discord.
 
 use crate::dns::Resolver;
-use crate::net::{self, SplitStream};
+use crate::net;
 use crate::tls::Strategy;
 use std::io::{self, Read, Write};
 use std::thread;
@@ -53,12 +53,7 @@ pub fn best(reports: &[Report]) -> Option<&Report> {
 fn request(dns: &Resolver, host: &str, strategy: Strategy) -> io::Result<Duration> {
     let addrs = net::discord_addrs(dns, host, 443)?;
     let start = Instant::now();
-    let tcp = net::connect(&addrs)?;
-    tcp.set_read_timeout(Some(TIMEOUT))?;
-    tcp.set_write_timeout(Some(TIMEOUT))?;
-    let tls = native_tls::TlsConnector::new().map_err(io::Error::other)?;
-    let mut s =
-        tls.connect(host, SplitStream::new(tcp, strategy)).map_err(|e| io::Error::other(e.to_string()))?;
+    let mut s = net::connect_tls(host, &addrs, strategy, TIMEOUT)?;
     write!(s, "GET / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: ZerionDPI\r\nConnection: close\r\n\r\n")?;
     let mut head = [0u8; 5];
     s.read_exact(&mut head)?;

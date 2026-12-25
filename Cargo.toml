@@ -5,17 +5,45 @@ edition = "2021"
 description = "Discord-only DPI bypass for Windows. No driver, no admin rights, no system-wide changes."
 license = "MIT"
 repository = "https://github.com/borancakirca/ZerionDPI"
+default-run = "ZerionDPI"
 
+# The app.
 [[bin]]
 name = "ZerionDPI"
 path = "src/main.rs"
 
+# Diagnostics and the live activity window.
+[[bin]]
+name = "ZerionDPI-cli"
+path = "src/bin/cli.rs"
+
 [dependencies]
 # Uses the OS TLS stack (SChannel on Windows), so no C toolchain is needed.
 native-tls = "0.2"
+serde_json = { version = "1", features = ["preserve_order"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp"] }
+windows-sys = { version = "0.61", features = [
+    "Wdk_System_Threading",
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_GdiPlus",
+    "Win32_Security",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [profile.release]
 opt-level = "s"
