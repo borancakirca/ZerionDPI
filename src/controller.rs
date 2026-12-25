@@ -1,9 +1,10 @@
 //! The background thread behind the on/off switch: runs the engine and makes
-//! sure Discord, and nothing else, uses it.
+//! sure Discord and Roblox, and nothing else, use it.
 
 use crate::discord::{self, Discord};
 use crate::engine::{Engine, DEFAULT_PORT};
-use crate::{log, updates};
+use crate::roblox::{self, Verdict, Watch};
+use crate::{log, proxy, releases, updates};
 use std::net::TcpListener;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -30,12 +31,19 @@ pub struct Status {
     pub detail: String,
     /// Discord is running and uses ZerionDPI.
     pub connected: bool,
+    pub roblox: roblox::State,
+    /// A newer ZerionDPI that can be downloaded.
+    pub newer: Option<String>,
     /// The bypass method in use, and since when. `None` while off.
     pub running: Option<(&'static str, Instant)>,
 }
 
 enum Command {
-    On { open_discord: bool },
+    On {
+        open_discord: bool,
+    },
+    /// Installs or opens Roblox, turning on first if needed.
+    Roblox,
     Off,
     Quit,
 }
@@ -48,22 +56,29 @@ pub struct Controller {
 
 impl Controller {
     /// `changed` is called from the background thread after a status change.
-    pub fn new(changed: impl Fn() + Send + 'static) -> Controller {
+    pub fn new(changed: impl Fn() + Send + Sync + 'static) -> Controller {
         let status = Arc::new(Mutex::new(Status {
             phase: Phase::Off,
             detail: OFF.into(),
             connected: false,
+            roblox: roblox_at_rest(),
+            newer: None,
             running: None,
         }));
         let (commands, rx) = mpsc::channel();
         let worker = Worker {
             status: status.clone(),
-            changed: Box::new(changed),
+            changed: Arc::new(changed),
             engine: None,
             started: Instant::now(),
             connected: false,
             open_discord: false,
             restarts: Vec::new(),
+            roblox: roblox_at_rest(),
+            open_roblox: false,
+            watch: Watch::default(),
+            install: Arc::default(),
+            newer: Arc::default(),
         };
         let thread = std::thread::spawn(move || worker.run(rx));
         Controller { commands, status, thread: Mutex::new(Some(thread)) }
@@ -75,6 +90,10 @@ impl Controller {
 
     pub fn turn_on(&self, open_discord: bool) {
         let _ = self.commands.send(Command::On { open_discord });
+    }
+
+    pub fn open_roblox(&self) {
+        let _ = self.commands.send(Command::Roblox);
     }
 
     pub fn turn_off(&self) {
@@ -90,22 +109,49 @@ impl Controller {
     }
 }
 
-const OFF: &str = "Discord'u açmak için düğmeye bas.";
+const OFF: &str = "Aç'a basınca Discord da açılır. Roblox'un kendi düğmesi var.";
+
+/// How far the installation of Roblox is.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Install {
+    #[default]
+    None,
+    Downloading(u8),
+    Opened,
+    Failed,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn roblox_at_rest() -> roblox::State {
+    match roblox::find_installed() {
+        Some(_) => roblox::State::Closed,
+        None => roblox::State::NotInstalled,
+    }
+}
 
 struct Worker {
     status: Arc<Mutex<Status>>,
-    changed: Box<dyn Fn() + Send>,
+    changed: Arc<dyn Fn() + Send + Sync>,
     engine: Option<Engine>,
     started: Instant,
     connected: bool,
     open_discord: bool,
     restarts: Vec<Instant>,
+    roblox: roblox::State,
+    open_roblox: bool,
+    watch: Watch,
+    install: Arc<Mutex<Install>>,
+    newer: Arc<Mutex<Option<String>>>,
 }
 
 impl Worker {
     fn run(mut self, commands: Receiver<Command>) {
         // In case the last run crashed before it could do this itself.
         let _ = discord::disconnect_updates();
+        roblox::clean_up();
         let mut on = false;
         let mut retry_at = Instant::now();
         loop {
@@ -118,6 +164,14 @@ impl Worker {
                 Ok(Command::On { open_discord }) => {
                     on = true;
                     self.open_discord = open_discord;
+                    retry_at = Instant::now();
+                }
+                Ok(Command::Roblox) => {
+                    if !on {
+                        on = true;
+                        self.open_discord = false;
+                    }
+                    self.open_roblox = true;
                     retry_at = Instant::now();
                 }
                 Ok(Command::Off) => {
@@ -144,13 +198,15 @@ impl Worker {
                     continue;
                 }
             }
+            self.look_after_roblox();
             self.look_after_discord();
         }
     }
 
     fn set(&self, phase: Phase, detail: &str) {
         let running = self.engine.as_ref().map(|e| (e.method().name(), self.started));
-        let new = Status { phase, detail: detail.into(), connected: self.connected, running };
+        let (roblox, newer) = (self.roblox, lock(&self.newer).clone());
+        let new = Status { phase, detail: detail.into(), connected: self.connected, roblox, newer, running };
         let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
         if *status != new {
             *status = new;
@@ -172,8 +228,24 @@ impl Worker {
         self.engine = Some(engine);
         self.started = Instant::now();
         self.restarts.clear();
-        log!("ZerionDPI açık. Yalnızca Discord bu bağlantıyı kullanır.");
+        log!("ZerionDPI açık. Yalnızca Discord ve Roblox bu bağlantıyı kullanır.");
+        self.watch = Watch::default();
+        self.look_for_newer();
         Ok(())
+    }
+
+    fn look_for_newer(&self) {
+        let Some(port) = self.engine.as_ref().map(Engine::port) else { return };
+        if lock(&self.newer).is_some() {
+            return;
+        }
+        let newer = self.newer.clone();
+        std::thread::spawn(move || {
+            if let Some(version) = releases::newer(port) {
+                log!("Yeni sürüm var: {version}");
+                *lock(&newer) = Some(version); // shown with the next status
+            }
+        });
     }
 
     fn route_updates(&self, port: u16) {
@@ -184,6 +256,8 @@ impl Worker {
 
     fn stop(&mut self) {
         self.connected = false;
+        self.open_roblox = false;
+        self.roblox = roblox_at_rest();
         let Some(engine) = self.engine.take() else {
             self.set(Phase::Off, OFF);
             return;
@@ -198,9 +272,102 @@ impl Worker {
         if let Err(e) = discord::disconnect_updates() {
             log!("Discord'un güncelleme ayarı geri alınamadı: {e}");
         }
+        // A game is not closed under its player; it can go on, but Roblox can
+        // open nothing new until ZerionDPI is back.
+        if roblox::is_running() {
+            log!("Roblox açık bırakıldı. ZerionDPI kapalıyken yeni oyun açılmayabilir.");
+        }
         drop(engine);
         log!("ZerionDPI kapandı");
         self.set(Phase::Off, OFF);
+    }
+
+    fn look_after_roblox(&mut self) {
+        let Some(port) = self.engine.as_ref().map(Engine::port) else { return };
+        let before = self.roblox;
+        self.roblox = self.roblox_state(port);
+        if self.roblox == roblox::State::Connected && before != self.roblox {
+            log!("Roblox bağlandı");
+        }
+    }
+
+    fn roblox_state(&mut self, port: u16) -> roblox::State {
+        use roblox::State;
+        let now = Instant::now();
+        let install = *lock(&self.install);
+        if let Install::Downloading(percent) = install {
+            self.open_roblox = false;
+            return State::Downloading(percent);
+        }
+        if roblox::is_installing() {
+            self.open_roblox = false;
+            if install == Install::Opened {
+                // It opens the game itself, which then uses us too.
+                self.watch.started(now);
+            }
+            return State::Installing;
+        }
+        if install == Install::Opened {
+            *lock(&self.install) = Install::None;
+            roblox::clean_up();
+        }
+        let wanted = std::mem::take(&mut self.open_roblox);
+        let running = roblox::is_running();
+        let verdict = self.watch.look(running, proxy::roblox_used(), now);
+        let Some(exe) = roblox::find_installed() else {
+            if wanted {
+                self.install_roblox(port);
+                return State::Downloading(0);
+            }
+            return if install == Install::Failed { State::Failed } else { State::NotInstalled };
+        };
+        let result = match verdict {
+            Verdict::Connected => return State::Connected,
+            Verdict::Closed if wanted => {
+                log!("Roblox açılıyor");
+                roblox::start(&exe, port)
+            }
+            Verdict::Outside if wanted => {
+                log!("Roblox ZerionDPI ile yeniden başlatılıyor");
+                roblox::restart(&exe, port)
+            }
+            Verdict::Restart => {
+                log!("Roblox ZerionDPI ile yeniden başlatılıyor");
+                roblox::restart(&exe, port)
+            }
+            Verdict::Opening => return State::Opening,
+            Verdict::Outside => return State::Outside,
+            Verdict::Closed => {
+                return if self.roblox == State::Failed { State::Failed } else { State::Closed };
+            }
+        };
+        self.watch.started(now);
+        match result {
+            Ok(()) => State::Opening,
+            Err(e) => {
+                log!("Roblox açılamadı: {e}");
+                State::Failed
+            }
+        }
+    }
+
+    fn install_roblox(&self, port: u16) {
+        log!("Roblox indiriliyor");
+        let install = self.install.clone();
+        *lock(&install) = Install::Downloading(0);
+        std::thread::spawn(move || {
+            let result = roblox::install(port, &mut |p| *lock(&install) = Install::Downloading(p));
+            *lock(&install) = match result {
+                Ok(()) => {
+                    log!("Roblox'un kurucusu açıldı");
+                    Install::Opened
+                }
+                Err(e) => {
+                    log!("Roblox kurulamadı: {e}");
+                    Install::Failed
+                }
+            };
+        });
     }
 
     fn look_after_discord(&mut self) {
@@ -230,7 +397,7 @@ impl Worker {
                 None => log!("Discord bu bilgisayarda bulunamadı"),
             }
         }
-        self.set(Phase::On, "Discord'u her zamanki gibi açabilirsin.");
+        self.set(Phase::On, "Discord'u ve Roblox'u her zamanki gibi açabilirsin.");
     }
 
     /// Restarts a Discord that is running without us.

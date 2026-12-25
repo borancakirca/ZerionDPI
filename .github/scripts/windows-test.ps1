@@ -1,4 +1,4 @@
-# Installs ZerionDPI and the real Discord on a throwaway machine, imitates the
+# Installs ZerionDPI, the real Discord and the real Roblox on a throwaway machine, imitates the
 # DNS block, and checks that Discord opens and that nothing else changes.
 # -Fresh: Discord is installed for the first time while ZerionDPI is on.
 param([switch]$Fresh)
@@ -67,7 +67,9 @@ if (-not $Fresh) {
   Remove-Item "$env:APPDATA\discord\logs\*.log" -EA 0
 }
 $blocked = 'discord.com', 'updates.discord.com', 'gateway.discord.gg', 'cdn.discordapp.com', 'media.discordapp.net',
-  'dl.discordapp.net', 'dl2.discordapp.net', 'stable.dl2.discordapp.net', 'discordapp.com', 'remote-auth-gateway.discord.gg'
+  'dl.discordapp.net', 'dl2.discordapp.net', 'stable.dl2.discordapp.net', 'discordapp.com', 'remote-auth-gateway.discord.gg',
+  'www.roblox.com', 'apis.roblox.com', 'auth.roblox.com', 'gamejoin.roblox.com', 'ecsv2.roblox.com',
+  'clientsettings.roblox.com', 'clientsettingscdn.roblox.com'
 Add-Content "$env:WINDIR\System32\drivers\etc\hosts" ("`r`n" + (($blocked | ForEach-Object { "127.0.0.1 $_" }) -join "`r`n"))
 ipconfig /flushdns | Out-Null
 $before = Computer-State
@@ -103,6 +105,20 @@ foreach ($page in @(112, 'test'), @(113, 'gunluk'), @(114, 'ayarlar'), @(115, 'y
 }
 Click 111
 $during = Computer-State
+
+# --- Roblox, installed from the panel. The game does not run on this machine,
+# so this ends where its installer has fetched and placed it.
+$player = "$env:LOCALAPPDATA\Roblox\Versions\*\RobloxPlayerBeta.exe", "$env:ProgramFiles\Roblox\Versions\*\RobloxPlayerBeta.exe", "${env:ProgramFiles(x86)}\Roblox\Versions\*\RobloxPlayerBeta.exe"
+Click 109
+Check 'Roblox kurucusu acildi' (Until 60 { Select-String "Roblox'un kurucusu açıldı" $log -Encoding utf8 })
+Check 'Roblox kurucusu engeli asti' (Until 30 { Select-String 'clientsettingscdn.roblox.com bağlandı \(yöntem' $log -Encoding utf8 })
+Check 'Roblox kuruldu' (Until 60 { Test-Path $player })
+Shot 'roblox'
+Check 'Roblox kurucusu bitti' (Until 60 { -not (Get-Process RobloxPlayerInstaller -EA 0) })
+Start-Sleep 10
+Click 109
+Check 'Roblox panelden acildi' (Until 20 { Select-String 'Roblox açılıyor|Roblox ZerionDPI ile yeniden|Roblox bağlandı' $log -Encoding utf8 })
+Get-Content $log -Encoding utf8 | Select-String 'roblox' | Select-Object -Last 25 | ForEach-Object { "   $_" }
 
 # --- Off and on with the switch
 Click 101

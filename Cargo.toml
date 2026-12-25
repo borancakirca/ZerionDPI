@@ -1,8 +1,8 @@
 [package]
 name = "zeriondpi"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Discord-only DPI bypass for Windows. No driver, no admin rights, no system-wide changes."
+description = "DPI bypass for Discord and Roblox only, on Windows. No driver, no admin rights, no system-wide changes."
 license = "MIT"
 repository = "https://github.com/borancakirca/ZerionDPI"
 default-run = "ZerionDPI"
@@ -30,6 +30,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_Graphics_Gdi",
     "Win32_Graphics_GdiPlus",
     "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
+    "Win32_Security_WinTrust",
     "Win32_System_DataExchange",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_LibraryLoader",

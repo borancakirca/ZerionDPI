@@ -21,13 +21,18 @@ const DISCORD_DOMAINS: &[&str] = &[
 /// Games themselves run over UDP and `rbxcdn.com` is not blocked.
 const ROBLOX_DOMAINS: &[&str] = &["roblox.com", "ro.blox.com"];
 
+pub fn is_roblox(host: &str) -> bool {
+    is_in(host, ROBLOX_DOMAINS)
+}
+
 /// True for a domain that we open, or any subdomain of one.
 pub fn is_ours(host: &str) -> bool {
+    is_in(host, DISCORD_DOMAINS) || is_roblox(host)
+}
+
+fn is_in(host: &str, domains: &[&str]) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
-    DISCORD_DOMAINS
-        .iter()
-        .chain(ROBLOX_DOMAINS)
-        .any(|d| host.strip_suffix(d).is_some_and(|rest| rest.is_empty() || rest.ends_with('.')))
+    domains.iter().any(|d| host.strip_suffix(d).is_some_and(|rest| rest.is_empty() || rest.ends_with('.')))
 }
 
 #[cfg(test)]

@@ -7,9 +7,17 @@ pub mod discord_settings;
 pub mod dns;
 pub mod engine;
 pub mod hosts;
+pub mod http;
 pub mod log;
 pub mod net;
 pub mod probe;
+#[cfg(windows)]
+mod processes;
 pub mod proxy;
+pub mod releases;
+#[cfg(any(windows, test))]
+pub mod roblox;
+#[cfg(windows)]
+mod signature;
 pub mod tls;
 pub mod updates;

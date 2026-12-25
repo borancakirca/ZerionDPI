@@ -1,6 +1,6 @@
-//! The local HTTPS (CONNECT) proxy that only Discord is told about.
+//! The local HTTPS (CONNECT) proxy that only Discord and Roblox are told about.
 
-use crate::hosts::is_ours;
+use crate::hosts::{is_ours, is_roblox};
 use crate::tls::{self, Strategy};
 use crate::{log, net, updates};
 use std::collections::HashMap;
@@ -9,11 +9,18 @@ use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const HELLO_TIMEOUT: Duration = Duration::from_secs(4);
 const MAX_REQUEST: usize = 16 * 1024;
+
+/// When Roblox last connected through us; tells whether a running one does.
+static ROBLOX_USED: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub fn roblox_used() -> Option<Instant> {
+    *ROBLOX_USED.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 type Lookup = dyn Fn(&str, u16) -> io::Result<Vec<SocketAddr>> + Send + Sync;
 
@@ -90,6 +97,9 @@ impl Proxy {
             return relay(client, server);
         }
 
+        if is_roblox(&host) {
+            *ROBLOX_USED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        }
         let addrs = match (self.lookup)(&host, port) {
             Ok(a) => a,
             Err(e) => return refuse(&mut client, e),

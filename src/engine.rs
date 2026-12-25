@@ -64,8 +64,8 @@ impl Drop for Engine {
 
 fn pick_method(dns: &Resolver) -> Result<Strategy, String> {
     log!("Bağlantı test ediliyor...");
-    let reports = probe::run(dns, &Strategy::BYPASS);
-    let total = probe::HOSTS.len();
+    let reports = probe::run(dns, probe::DISCORD, &Strategy::BYPASS);
+    let total = probe::DISCORD.len();
     for r in &reports {
         log!("  {:<18} {}/{total} Discord sunucusu açık", r.strategy.name(), r.passed());
     }

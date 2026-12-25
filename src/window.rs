@@ -37,6 +37,7 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use zeriondpi::controller::{Controller, Phase};
 use zeriondpi::dns::Resolver;
+use zeriondpi::roblox::State;
 use zeriondpi::tls::Strategy;
 use zeriondpi::{log, probe};
 
@@ -159,6 +160,7 @@ pub fn run(argument: Option<&str>) {
             let _ = ui.controller.set(Controller::new(move || {
                 PostMessageW(target as HWND, WM_STATUS, 0, 0);
             }));
+            ui.status_changed();
             ui.tray(NIM_ADD, None);
             if argument == Some(autostart::ARGUMENT) {
                 // Discord is left alone until it is opened.
@@ -390,6 +392,8 @@ impl Ui {
             let visible = c.page.is_none_or(|p| p == page)
                 && match c.id {
                     view::RECONNECT => self.phase() != Phase::Off,
+                    view::NEWER => self.controller.get().is_some_and(|c| c.status().newer.is_some()),
+                    view::ROBLOX => self.roblox_button().is_some(),
                     view::COPY_TEST => matches!(*self.test(), Test::Done(_)),
                     _ => true,
                 };
@@ -414,6 +418,7 @@ impl Ui {
                 self.controller().turn_off();
                 self.controller().turn_on(true);
             }
+            view::ROBLOX => self.controller().open_roblox(),
             view::AUTOSTART => {
                 if let Err(e) = autostart::set_enabled(!autostart::is_enabled()) {
                     self.error(&format!("Başlangıç ayarı değiştirilemedi: {e}"));
@@ -444,7 +449,7 @@ impl Ui {
             view::README => self.open_document("BENI OKU.txt"),
             view::LICENSES => self.open_document("UCUNCU TARAF LISANSLARI.txt"),
             view::REPORT_PROBLEM => self.open(&format!("{REPOSITORY}/issues/new")),
-            view::RELEASES => self.open(&format!("{REPOSITORY}/releases")),
+            view::RELEASES | view::NEWER => self.open(&format!("{REPOSITORY}/releases/latest")),
             _ => {
                 if let Some(page) = id.checked_sub(view::TAB).and_then(|i| Page::ALL.get(i)) {
                     self.open_page(*page);
@@ -502,7 +507,7 @@ impl Ui {
         std::thread::spawn(move || {
             let mut methods = vec![Strategy::Direct];
             methods.extend(Strategy::BYPASS);
-            let reports = probe::run(&Resolver::default(), &methods);
+            let reports = probe::run(&Resolver::default(), probe::ALL, &methods);
             let best = probe::best(&reports[1..]).map_or("yok", |b| b.strategy.name());
             log::line(format_args!("Bağlantı testi bitti, en uygun yöntem: {best}"));
             *test.lock().unwrap_or_else(|e| e.into_inner()) = Test::Done(reports);
@@ -521,7 +526,21 @@ impl Ui {
         self.arrange();
     }
 
+    /// What the button on the Roblox card does now; `None` while it is busy.
+    fn roblox_button(&self) -> Option<PCWSTR> {
+        match self.controller.get()?.status().roblox {
+            State::NotInstalled => Some(w!("Roblox'u kur")),
+            State::Closed => Some(w!("Roblox'u aç")),
+            State::Outside => Some(w!("ZerionDPI ile yeniden aç")),
+            State::Failed => Some(w!("Yeniden dene")),
+            State::Downloading(_) | State::Installing | State::Opening | State::Connected => None,
+        }
+    }
+
     unsafe fn status_changed(&self) {
+        if let Some(text) = self.roblox_button() {
+            SetWindowTextW(self.control(view::ROBLOX), text);
+        }
         let name = if self.phase() == Phase::Off { w!("Aç") } else { w!("Kapat") };
         SetWindowTextW(self.control(view::TOGGLE), name);
         self.arrange();

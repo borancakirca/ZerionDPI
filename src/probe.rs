@@ -1,5 +1,5 @@
 //! Tests which bypass method works on this connection, using real,
-//! certificate-checked HTTPS requests to Discord.
+//! certificate-checked HTTPS requests to Discord and Roblox.
 
 use crate::dns::Resolver;
 use crate::net;
@@ -8,13 +8,23 @@ use std::io::{self, Read, Write};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub const HOSTS: [&str; 4] =
-    ["discord.com", "gateway.discord.gg", "cdn.discordapp.com", "updates.discord.com"];
+pub const DISCORD: &[&str] =
+    &["discord.com", "gateway.discord.gg", "cdn.discordapp.com", "updates.discord.com"];
+pub const ALL: &[&str] = &[
+    "discord.com",
+    "gateway.discord.gg",
+    "cdn.discordapp.com",
+    "updates.discord.com",
+    "www.roblox.com",
+    "apis.roblox.com",
+    "gamejoin.roblox.com",
+];
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct Report {
     pub strategy: Strategy,
-    /// One result per entry of `HOSTS`.
+    pub hosts: &'static [&'static str],
+    /// One result per entry of `hosts`.
     pub results: Vec<io::Result<Duration>>,
 }
 
@@ -25,18 +35,20 @@ impl Report {
 }
 
 /// Tests the given methods against every host, all at the same time.
-pub fn run(dns: &Resolver, strategies: &[Strategy]) -> Vec<Report> {
+pub fn run(dns: &Resolver, hosts: &'static [&'static str], strategies: &[Strategy]) -> Vec<Report> {
     thread::scope(|s| {
         // Look names up once so the methods do not race to fill the cache.
-        for lookup in HOSTS.map(|h| s.spawn(move || dns.resolve(h))) {
+        let lookups: Vec<_> = hosts.iter().map(|&h| s.spawn(move || dns.resolve(h))).collect();
+        for lookup in lookups {
             let _ = lookup.join();
         }
-        let jobs: Vec<_> =
-            strategies.iter().map(|&st| (st, HOSTS.map(|h| s.spawn(move || request(dns, h, st))))).collect();
+        let start = |st| hosts.iter().map(|&h| s.spawn(move || request(dns, h, st))).collect::<Vec<_>>();
+        let jobs: Vec<_> = strategies.iter().map(|&st| (st, start(st))).collect();
         jobs.into_iter()
-            .map(|(strategy, hosts)| Report {
+            .map(|(strategy, jobs)| Report {
                 strategy,
-                results: hosts
+                hosts,
+                results: jobs
                     .into_iter()
                     .map(|j| j.join().unwrap_or_else(|_| Err(io::Error::other("probe crashed"))))
                     .collect(),
@@ -56,7 +68,7 @@ pub fn describe(reports: &[Report]) -> String {
     let mut out = String::new();
     for r in reports {
         out += &format!("{}\n", r.strategy.name());
-        for (host, result) in HOSTS.iter().zip(&r.results) {
+        for (host, result) in r.hosts.iter().zip(&r.results) {
             out += &match result {
                 Ok(t) => format!("  {host:<22} açık   {} ms\n", t.as_millis()),
                 Err(e) => format!("  {host:<22} KAPALI ({e})\n"),
@@ -64,11 +76,11 @@ pub fn describe(reports: &[Report]) -> String {
         }
     }
     out += "\n";
-    if reports.first().is_some_and(|r| r.passed() == HOSTS.len()) {
+    if reports.first().is_some_and(|r| r.passed() == r.hosts.len()) {
         out += "Bu bağlantıda isim engeli görünmüyor.\n";
     }
     out += &match best(reports.get(1..).unwrap_or_default()) {
-        Some(b) => format!("Seçilecek yöntem: {} ({}/{})", b.strategy.name(), b.passed(), HOSTS.len()),
+        Some(b) => format!("Seçilecek yöntem: {} ({}/{})", b.strategy.name(), b.passed(), b.hosts.len()),
         None => "Hiçbir yöntem çalışmadı.".into(),
     };
     out
@@ -94,7 +106,7 @@ mod tests {
     fn report(strategy: Strategy, ok: usize) -> Report {
         let results =
             (0..4).map(|i| if i < ok { Ok(Duration::ZERO) } else { Err(io::Error::other("x")) }).collect();
-        Report { strategy, results }
+        Report { strategy, hosts: DISCORD, results }
     }
 
     #[test]

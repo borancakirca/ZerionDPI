@@ -94,7 +94,7 @@ fn main() -> ExitCode {
 fn check() -> Result<(), String> {
     let mut methods = vec![Strategy::Direct];
     methods.extend(Strategy::BYPASS);
-    let reports = probe::run(&Resolver::default(), &methods);
+    let reports = probe::run(&Resolver::default(), probe::ALL, &methods);
     println!("{}", probe::describe(&reports));
     probe::best(&reports[1..]).map(drop).ok_or("Discord'a ulaşılamadı.".into())
 }

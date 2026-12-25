@@ -93,7 +93,7 @@ fn is_update_host(host: &str) -> bool {
     host == UPDATE_SERVER || host.ends_with(".discordapp.net")
 }
 
-fn header<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn header<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     let (key, value) = line.split_once(':')?;
     key.eq_ignore_ascii_case(name).then_some(value.trim())
 }
@@ -249,7 +249,7 @@ fn copy_body(
     Ok(())
 }
 
-fn unchunk(mut data: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn unchunk(mut data: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     loop {
         let line_end = data.windows(2).position(|w| w == b"\r\n")?;

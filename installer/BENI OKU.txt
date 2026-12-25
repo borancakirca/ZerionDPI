@@ -1,10 +1,10 @@
 ﻿ZerionDPI - BENİ OKU
 ====================
 
-Türkiye'de Discord masaüstü uygulamasını açar. Sadece Discord'u etkiler.
+Türkiye'de Discord ve Roblox'u açar. Başka hiçbir programı etkilemez.
 Sürücü kurmaz, yönetici izni istemez, DNS ve proxy ayarlarını değiştirmez.
 
-Gereken: Windows 10 veya 11 (64 bit) ve Discord masaüstü uygulaması.
+Gereken: Windows 10 veya 11 (64 bit).
 
 
 KURULUM
@@ -17,8 +17,8 @@ KURULUM
    https://github.com/borancakirca/ZerionDPI/releases
 
 
-KULLANIM
---------
+KULLANIM: DISCORD
+-----------------
 - ZerionDPI'ı aç ve "Aç" düğmesine bas. Discord açılır. Zaten açıksa bir kez
   kapanıp yeniden açılır; görüşmedeysen önce görüşmeyi bitir.
 - Pencereyi kapatınca ZerionDPI saatin yanındaki simgede çalışmaya devam
@@ -26,6 +26,19 @@ KULLANIM
 - Ayarlar sayfasında "Bilgisayar açılınca başlat" açıksa Discord'u her
   zamanki simgesinden açman yeterli.
 - "Kapat" düğmesi ZerionDPI ile birlikte Discord'u da kapatır.
+
+
+KULLANIM: ROBLOX
+----------------
+- Durum sayfasında "Roblox'u kur" düğmesine bas. Kurucu Roblox'un kendi
+  sitesinden iner, bitince Roblox açılır.
+- Roblox kuruluysa aynı yerde "Roblox'u aç" düğmesi olur.
+- ZerionDPI açıkken Roblox'u kendi simgesinden de açabilirsin. Birkaç saniye
+  sonra bir kez kapanıp ZerionDPI ile yeniden açılır.
+- Kartta "ZerionDPI dışında açık" yazıyorsa "ZerionDPI ile yeniden aç"
+  düğmesine bas. Oyundaysan oyundan çıkarsın.
+- "Kapat" düğmesi Roblox'u kapatmaz, ama ZerionDPI kapalıyken yeni oyun
+  açılmayabilir.
 
 
 SORUN ÇIKARSA
@@ -44,7 +57,10 @@ BİLİNEN SINIRLAR
 ----------------
 - Ses doğrudan Discord'a gider, ZerionDPI'dan geçmez. İnternet sağlayıcın
   sesi de engelliyorsa bu sürüm onu açmaz.
-- Tarayıcıdaki discord.com'u açmaz.
+- Roblox'ta oyun sunucusuna bağlantı doğrudan gider. İnternet sağlayıcın onu
+  da engelliyorsa bu sürüm açmaz.
+- Tarayıcıdaki discord.com ve roblox.com'u açmaz. Oyunları Roblox
+  uygulamasının içinden aç.
 - Türk Telekom'da denendi. Diğer sağlayıcılarda henüz denenmedi.
 
 
@@ -52,15 +68,19 @@ BİLGİSAYARDA NEYİ DEĞİŞTİRİR?
 -----------------------------
 - Discord'un ayar dosyasına (%APPDATA%\discord\settings.json) tek satır
   ekler: NEW_UPDATE_ENDPOINT. ZerionDPI kapanınca satırı siler.
+- Açtığı Roblox'a, yalnızca o çalışırken geçerli bir proxy bilgisi verir
+  (HTTPS_PROXY). Windows'un ayarlarına yazmaz.
 - "Bilgisayar açılınca başlat" açıksa kullanıcına ait bir başlangıç kaydı
   ekler. Seçeneği kapatınca kayıt silinir.
 
 
 GİZLİLİK
 --------
-- Mesajlarını, şifreni ve diğer şifreli Discord trafiğini okuyamaz.
+- Mesajlarını, şifreni ve diğer şifreli Discord ve Roblox trafiğini okuyamaz.
 - Hesap istemez, kullanım verisi toplamaz ve göndermez.
-- Discord adreslerini bulmak için şifreli DNS sunucularına sorar.
+- Discord ve Roblox adreslerini bulmak için şifreli DNS sunucularına sorar.
+- Açılınca yeni sürüm olup olmadığını GitHub'a sorar. Kendiliğinden bir şey
+  indirmez.
 - İşlem kaydı yalnızca senin bilgisayarında durur.
 
 
@@ -74,4 +94,4 @@ LİSANS
 ------
 Ücretsiz ve açık kaynaklıdır (MIT). Koşullar LISANS.txt dosyasında,
 kullanılan kütüphanelerin lisansları UCUNCU TARAF LISANSLARI.txt dosyasında.
-Discord ile bağlantısı yoktur.
+Discord veya Roblox ile bağlantısı yoktur.

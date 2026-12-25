@@ -73,110 +73,19 @@ pub use self::windows::{disconnect_updates, find_installed, running, start, stop
 mod windows {
     use super::*;
     use crate::discord_settings;
-    use std::ffi::c_void;
+    use crate::processes::{self, Process};
     use std::io;
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
-    use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, UNICODE_STRING};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-    };
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        PROCESS_TERMINATE,
-    };
 
     const DETACHED_PROCESS: u32 = 0x0000_0008;
 
-    struct Process(HANDLE);
-
-    impl Process {
-        fn open(pid: u32, access: u32) -> Option<Process> {
-            // SAFETY: a null result is turned into None, any other is owned here.
-            let handle = unsafe { OpenProcess(access, 0, pid) };
-            (!handle.is_null()).then_some(Process(handle))
-        }
-
-        fn command_line(&self) -> Option<String> {
-            // u64 elements keep the UNICODE_STRING at the start aligned.
-            let mut buf = vec![0u64; 9 * 1024];
-            let size = (buf.len() * 8) as u32;
-            let mut used = 0;
-            // SAFETY: the kernel writes at most `size` bytes: a UNICODE_STRING
-            // whose pointer refers to text later in the same buffer.
-            unsafe {
-                let status = NtQueryInformationProcess(
-                    self.0,
-                    ProcessCommandLineInformation,
-                    buf.as_mut_ptr().cast::<c_void>(),
-                    size,
-                    &mut used,
-                );
-                if status < 0 {
-                    return None;
-                }
-                let text = &*buf.as_ptr().cast::<UNICODE_STRING>();
-                if text.Buffer.is_null() {
-                    return None;
-                }
-                let chars = std::slice::from_raw_parts(text.Buffer, text.Length as usize / 2);
-                Some(String::from_utf16_lossy(chars))
-            }
-        }
-
-        fn exe(&self) -> Option<PathBuf> {
-            let mut buf = vec![0u16; 32 * 1024];
-            let mut len = buf.len() as u32;
-            // SAFETY: `len` is the buffer's capacity in characters.
-            let ok = unsafe { QueryFullProcessImageNameW(self.0, 0, buf.as_mut_ptr(), &mut len) };
-            (ok != 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
-        }
-    }
-
-    impl Drop for Process {
-        fn drop(&mut self) {
-            // SAFETY: the handle is owned and closed once.
-            unsafe { CloseHandle(self.0) };
-        }
-    }
-
-    /// Process ids of every Discord process. Other programs are only seen by
-    /// name in the system's list; they are never opened.
-    fn processes() -> Vec<(u32, &'static str)> {
-        let mut found = Vec::new();
-        // SAFETY: the snapshot handle is checked and closed, and `entry` is a
-        // plain C struct whose size field is set as the API requires.
-        unsafe {
-            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-            if snapshot == INVALID_HANDLE_VALUE {
-                return found;
-            }
-            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-            let mut more = Process32FirstW(snapshot, &mut entry) != 0;
-            while more {
-                let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(0);
-                let name = String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase();
-                if let Some(stem) = name.strip_suffix(".exe") {
-                    if let Some(edition) = EDITIONS.iter().find(|e| e.eq_ignore_ascii_case(stem)) {
-                        found.push((entry.th32ProcessID, *edition));
-                    }
-                }
-                more = Process32NextW(snapshot, &mut entry) != 0;
-            }
-            CloseHandle(snapshot);
-        }
-        found
-    }
-
     /// The main process of each running Discord.
     pub fn running(port: u16) -> Vec<Discord> {
-        processes()
+        processes::named(&EDITIONS)
             .into_iter()
             .filter_map(|(pid, edition)| {
-                let process = Process::open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
+                let process = Process::open(pid)?;
                 let (connected, switches) = classify(&process.command_line()?, port)?;
                 let exe = app_exe(process.exe()?);
                 Some(Discord { edition, exe, connected, switches })
@@ -185,24 +94,8 @@ mod windows {
     }
 
     /// Discord hides in the tray when asked politely, so it is ended directly.
-    pub fn stop(edition: &str) -> io::Result<()> {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let left: Vec<_> = processes().into_iter().filter(|(_, e)| *e == edition).collect();
-            if left.is_empty() {
-                return Ok(());
-            }
-            if Instant::now() > deadline {
-                return Err(io::Error::other(format!("{edition} kapatılamadı")));
-            }
-            for (pid, _) in left {
-                if let Some(p) = Process::open(pid, PROCESS_TERMINATE) {
-                    // SAFETY: the handle is valid and has terminate access.
-                    unsafe { TerminateProcess(p.0, 0) };
-                }
-            }
-            std::thread::sleep(Duration::from_millis(150));
-        }
+    pub fn stop(edition: &'static str) -> io::Result<()> {
+        processes::stop(edition)
     }
 
     fn app_data() -> io::Result<PathBuf> {

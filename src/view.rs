@@ -6,6 +6,7 @@ use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::*;
 use zeriondpi::controller::{Phase, Status};
 use zeriondpi::probe::{self, Report};
+use zeriondpi::roblox::State;
 
 pub const BACKGROUND: Color = 0x15171c;
 const HEADER: Color = 0x0f1115;
@@ -45,11 +46,13 @@ pub const TEST: usize = 105;
 pub const COPY_TEST: usize = 106;
 pub const COPY_LOG: usize = 107;
 pub const LOG_FOLDER: usize = 108;
+pub const ROBLOX: usize = 109;
 pub const TAB: usize = 111;
 pub const README: usize = 121;
 pub const REPORT_PROBLEM: usize = 122;
 pub const RELEASES: usize = 123;
 pub const LICENSES: usize = 124;
+pub const NEWER: usize = 125;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -81,7 +84,7 @@ pub const LOG_TEXT: Place = [44, 162, 676, 268];
 const LOG_CARD: Place = [32, 152, 696, 288];
 
 /// In the order of the Tab key.
-pub const CONTROLS: [Control; 16] = {
+pub const CONTROLS: [Control; 18] = {
     use Kind::*;
     use Page as P;
     [
@@ -90,8 +93,10 @@ pub const CONTROLS: [Control; 16] = {
         control(TAB + 2, None, Tab, [382, 0, 82, 56], "Günlük"),
         control(TAB + 3, None, Tab, [468, 0, 82, 56], "Ayarlar"),
         control(TAB + 4, None, Tab, [554, 0, 82, 56], "Yardım"),
+        control(NEWER, None, Secondary, [644, 11, 96, 34], "Yeni sürüm"),
         control(TOGGLE, Some(P::Status), Primary, [608, 80, 120, 42], "Aç"),
         control(RECONNECT, Some(P::Status), Secondary, [460, 80, 136, 42], "Yeniden bağlan"),
+        control(ROBLOX, Some(P::Status), Secondary, [524, 290, 188, 34], "Roblox'u aç"),
         control(TEST, Some(P::Test), Primary, [596, 80, 132, 42], "Testi başlat"),
         control(COPY_TEST, Some(P::Test), Secondary, [32, 454, 140, 40], "Raporu kopyala"),
         control(COPY_LOG, Some(P::Log), Secondary, [32, 454, 150, 40], "Günlüğü kopyala"),
@@ -225,7 +230,7 @@ impl View<'_> {
             Page::Help => {
                 let version = concat!("Sürüm ", env!("CARGO_PKG_VERSION"), ". Ücretsiz ve açık kaynaklı.");
                 self.heading(c, "Yardım", version);
-                let note = "ZerionDPI'ın Discord ile bağlantısı yoktur.";
+                let note = "ZerionDPI'ın Discord veya Roblox ile bağlantısı yoktur.";
                 self.text(c, note, [32, 424, 696, 24], self.fonts.small, MUTED, ONE_LINE);
             }
         }
@@ -248,11 +253,15 @@ impl View<'_> {
         self.text(c, &status.detail, [32, 112, 416, 44], self.fonts.text, MUTED, WRAPPED);
 
         // The computer, with one way through ZerionDPI and one past it.
-        let through = if status.connected { GREEN } else { self.phase_color() };
-        c.curve(self.at(148.0, 280.0), self.at(300.0, 226.0), self.s(4.0), through);
-        c.line(self.at(300.0, 226.0), self.at(500.0, 226.0), self.s(4.0), through);
-        c.curve(self.at(148.0, 288.0), self.at(300.0, 342.0), self.s(4.0), GREY);
-        c.line(self.at(300.0, 342.0), self.at(500.0, 342.0), self.s(4.0), GREY);
+        let through =
+            if status.connected || status.roblox == State::Connected { GREEN } else { self.phase_color() };
+        let roblox = status.roblox == State::Connected;
+        let branch = |on| if on { GREEN } else { GREY };
+        c.curve(self.at(148.0, 280.0), self.at(300.0, 240.0), self.s(4.0), through);
+        c.curve(self.at(388.0, 240.0), self.at(500.0, 193.0), self.s(4.0), branch(status.connected));
+        c.curve(self.at(388.0, 240.0), self.at(500.0, 286.0), self.s(4.0), branch(roblox));
+        c.curve(self.at(148.0, 288.0), self.at(300.0, 372.0), self.s(4.0), GREY);
+        c.line(self.at(300.0, 372.0), self.at(500.0, 372.0), self.s(4.0), GREY);
         let line = |x1, y1, x2, y2| c.line(self.at(x1, y1), self.at(x2, y2), self.s(3.0), TEXT);
         line(74.0, 262.0, 74.0, 290.0);
         line(74.0, 262.0, 118.0, 262.0);
@@ -260,8 +269,8 @@ impl View<'_> {
         line(64.0, 296.0, 128.0, 296.0);
         let centered = ONE_LINE | DT_CENTER;
         self.text(c, "Bilgisayarın", [36, 306, 120, 24], self.fonts.bold, TEXT, centered);
-        c.circle(self.s(350.0), self.s(226.0), self.s(46.0), BACKGROUND);
-        self.mark(c, 350.0, 226.0, 40.0, self.phase_color());
+        c.circle(self.s(346.0), self.s(240.0), self.s(46.0), BACKGROUND);
+        self.mark(c, 346.0, 240.0, 40.0, self.phase_color());
 
         let discord = match (status.phase, status.connected) {
             (_, true) => "Bağlı. Mesajlar, resimler",
@@ -270,20 +279,41 @@ impl View<'_> {
             _ => "Bağlı değil",
         };
         let games = "Doğrudan gider, dokunulmaz";
-        for (y, border, name, detail) in [
-            (184, if status.connected { GREEN } else { BORDER }, "Discord", discord),
-            (300, BORDER, "Oyunlar ve diğerleri", games),
+        let progress;
+        let roblox_text = match status.roblox {
+            State::NotInstalled => "Kurulu değil",
+            State::Closed => "Kapalı",
+            State::Downloading(percent) => {
+                progress = format!("İndiriliyor: %{percent}");
+                &progress
+            }
+            State::Installing => "Kuruluyor, bitince açılır",
+            State::Opening => "Açılıyor",
+            State::Connected => "Bağlı",
+            State::Outside => "ZerionDPI dışında açık",
+            State::Failed => "Olmadı. Günlük'e bak",
+        };
+        let border = |on| if on { GREEN } else { BORDER };
+        for (y, h, border, name, detail) in [
+            (162, 62, border(status.connected), "Discord", discord),
+            (236, 98, border(roblox), "Roblox", roblox_text),
+            (346, 56, BORDER, "Diğer oyun ve programlar", games),
         ] {
-            self.card(c, [508, y, 220, 84], border);
-            self.text(c, name, [526, y + 16, 190, 26], self.fonts.bold, TEXT, ONE_LINE);
-            self.text(c, detail, [526, y + 44, 190, 22], self.fonts.small, MUTED, ONE_LINE);
+            self.card(c, [508, y, 220, h], border);
+            self.text(c, name, [526, y + 7, 190, 24], self.fonts.bold, TEXT, ONE_LINE);
+            self.text(c, detail, [526, y + 30, 190, 20], self.fonts.small, MUTED, ONE_LINE);
+        }
+
+        if roblox {
+            let note = "Oyun doğrudan bağlanır";
+            self.text(c, note, [526, 296, 196, 20], self.fonts.small, MUTED, ONE_LINE);
         }
 
         c.line(self.at(32.0, 410.0), self.at(728.0, 410.0), self.s(1.0), BORDER);
         let running = status.running;
         let facts = [
             ("Yöntem", running.map_or("-".into(), |(method, _)| method.to_string())),
-            ("Discord adresleri", if running.is_some() { "Şifreli DNS" } else { "-" }.into()),
+            ("Adresler", if running.is_some() { "Şifreli DNS" } else { "-" }.into()),
             ("Açık kalma süresi", running.map_or("-".into(), |(_, since)| uptime(since.elapsed()))),
             ("Başlangıç", if self.autostart { "Otomatik" } else { "Elle" }.into()),
         ];
@@ -298,18 +328,21 @@ impl View<'_> {
 
     fn draw_test(&self, c: &Canvas) {
         let detail = match self.test {
-            Test::NotRun => "Yöntemleri hattında dener. Discord'u ve ayarları etkilemez.".into(),
+            Test::NotRun => "Yöntemleri hattında dener. Discord, Roblox ve ayarlar etkilenmez.".into(),
             Test::Running => "Deneniyor, birkaç saniye sürer...".into(),
+            Test::Done(reports) if reports[0].passed() == reports[0].hosts.len() => {
+                "Bu hatta engel görünmüyor.".into()
+            }
             Test::Done(reports) => match probe::best(&reports[1..]) {
                 Some(b) => format!("Hattına en uygun yöntem: {}", b.strategy.name()),
-                None => "Discord'a ulaşılamadı. İnternet bağlantını kontrol et.".into(),
+                None => "Sunuculara ulaşılamadı. İnternet bağlantını kontrol et.".into(),
             },
         };
         self.heading(c, "Bağlantı testi", &detail);
         self.card(c, [32, 152, 342, 288], BORDER);
         self.card(c, [386, 152, 342, 288], BORDER);
         self.text(c, "Yöntemler", [52, 164, 300, 28], self.fonts.bold, TEXT, ONE_LINE);
-        self.text(c, "Discord sunucuları", [406, 164, 300, 28], self.fonts.bold, TEXT, ONE_LINE);
+        self.text(c, "Discord ve Roblox sunucuları", [406, 164, 300, 28], self.fonts.bold, TEXT, ONE_LINE);
         let Test::Done(reports) = self.test else {
             for x in [52, 406] {
                 self.text(c, "Henüz sonuç yok", [x, 198, 300, 28], self.fonts.text, MUTED, ONE_LINE);
@@ -323,7 +356,7 @@ impl View<'_> {
             let right = ONE_LINE | DT_RIGHT;
             self.text(c, result, [x + 190, y, 112, 28], self.fonts.text, MUTED, right);
         };
-        let total = probe::HOSTS.len();
+        let total = reports[0].hosts.len();
         for (i, r) in reports.iter().enumerate() {
             let name = if i == 0 { "ZerionDPI olmadan" } else { r.strategy.name() };
             let result = match r.passed() {
@@ -334,13 +367,9 @@ impl View<'_> {
             row(52, i, r.passed() == total, name, &result);
         }
         let Some(best) = probe::best(&reports[1..]).or(reports.get(1)) else { return };
-        for (i, (host, result)) in probe::HOSTS.iter().zip(&best.results).enumerate() {
+        for (i, (host, result)) in best.hosts.iter().zip(&best.results).enumerate() {
             let text = result.as_ref().map_or("ulaşılamadı".into(), |t| format!("{} ms", t.as_millis()));
             row(406, i, result.is_ok(), host, &text);
-        }
-        if reports[0].passed() == total {
-            let note = "Bu hatta isim engeli görünmüyor.";
-            self.text(c, note, [406, 344, 300, 48], self.fonts.small, MUTED, WRAPPED);
         }
     }
 
@@ -351,6 +380,7 @@ impl View<'_> {
         self.text(c, title, [52, 238, 656, 28], self.fonts.bold, TEXT, ONE_LINE);
         let text =
             "Discord'un ayar dosyasına güncellemeler için tek satır ekler. ZerionDPI kapanınca siler.\n\n\
+             Açtığı Roblox'a, yalnızca o çalışırken geçerli bir proxy bilgisi verir. Oyuna dokunmaz.\n\n\
              Yukarıdaki seçenek açıksa sana ait bir başlangıç kaydı ekler. Seçeneği kapatınca siler.\n\n\
              Sürücü, DNS, sistem proxy'si ve sertifikalar aynı kalır.";
         self.text(c, text, [52, 272, 656, 160], self.fonts.text, MUTED, WRAPPED);
@@ -380,7 +410,14 @@ impl View<'_> {
             return;
         }
 
-        c.fill_rect(r, BACKGROUND);
+        c.fill_rect(
+            r,
+            match control.id {
+                NEWER => HEADER,
+                ROBLOX => CARD,
+                _ => BACKGROUND,
+            },
+        );
         let fill = match (kind, state.pressed) {
             (Kind::Primary, false) => GREEN_BUTTON,
             (Kind::Primary, true) => GREEN_PRESSED,
