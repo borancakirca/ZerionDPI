@@ -1,6 +1,6 @@
 [package]
 name = "zeriondpi"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "DPI bypass for Discord and Roblox only, on Windows. No driver, no admin rights, no system-wide changes."
 license = "MIT"

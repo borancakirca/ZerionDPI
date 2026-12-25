@@ -4,26 +4,34 @@ use crate::paint::{Canvas, Color};
 use std::time::Duration;
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::*;
+use zeriondpi::apps::Apps;
 use zeriondpi::controller::{Phase, Status};
 use zeriondpi::probe::{self, Report};
 use zeriondpi::roblox::State;
 
-pub const BACKGROUND: Color = 0x15171c;
-const HEADER: Color = 0x0f1115;
-pub const CARD: Color = 0x20242c;
-const PRESSED: Color = 0x2f3541;
-const BUTTON: Color = 0x2a2f39;
-const BORDER: Color = 0x343b48;
-pub const TEXT: Color = 0xf2f4f8;
-const MUTED: Color = 0x9aa3b2;
-const GREEN: Color = 0x2db56f;
+pub const BACKGROUND: Color = 0x0f1218;
+const SIDEBAR: Color = 0x151923;
+pub const CARD: Color = 0x1b202c;
+const BUTTON: Color = 0x2a3142;
+const BORDER: Color = 0x2b3244;
+pub const TEXT: Color = 0xf3f5fa;
+const MUTED: Color = 0xa0a9bd;
 /// Dark enough for white text on it.
-const GREEN_BUTTON: Color = 0x1b7f4b;
-const GREEN_PRESSED: Color = 0x166a3e;
-const AMBER: Color = 0xd9982b;
-const RED: Color = 0xd4504c;
-const GREY: Color = 0x4a5160;
-const FOCUS: Color = 0x8ab4ff;
+const ACCENT: Color = 0x4f5bd5;
+const GREEN: Color = 0x34c77b;
+const AMBER: Color = 0xe0a63a;
+const RED: Color = 0xe05d5d;
+const GREY: Color = 0x596277;
+const FOCUS: Color = 0x9db8ff;
+
+/// `share` percent of `b` in `a`.
+fn mix(a: Color, b: Color, share: u32) -> Color {
+    let part = |shift: u32| {
+        let (a, b) = (a >> shift & 0xff, b >> shift & 0xff);
+        ((a * (100 - share) + b * share) / 100) << shift
+    };
+    part(16) | part(8) | part(0)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -36,9 +44,20 @@ pub enum Page {
 
 impl Page {
     pub const ALL: [Page; 5] = [Page::Status, Page::Test, Page::Log, Page::Settings, Page::Help];
+
+    /// In Windows' own icon font.
+    fn icon(self) -> &'static str {
+        match self {
+            Page::Status => "\u{e80f}",
+            Page::Test => "\u{e9d9}",
+            Page::Log => "\u{e81c}",
+            Page::Settings => "\u{e713}",
+            Page::Help => "\u{e897}",
+        }
+    }
 }
 
-// Ids of the controls; `TAB + n` shows page n.
+// Ids of the controls; `TAB + n` shows page n, `CHOICE + n` is app choice n.
 pub const TOGGLE: usize = 101;
 pub const AUTOSTART: usize = 102;
 pub const RECONNECT: usize = 104;
@@ -53,12 +72,15 @@ pub const REPORT_PROBLEM: usize = 122;
 pub const RELEASES: usize = 123;
 pub const LICENSES: usize = 124;
 pub const NEWER: usize = 125;
+pub const CHOICE: usize = 131;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Tab,
     Primary,
     Secondary,
+    /// One of the app choices.
+    Choice,
     Switch,
     Link,
 }
@@ -79,35 +101,48 @@ const fn control(id: usize, page: Option<Page>, kind: Kind, place: Place, text: 
     Control { id, page, kind, place, text }
 }
 
-pub const SIZE: (i32, i32) = (760, 520);
-pub const LOG_TEXT: Place = [44, 162, 676, 268];
-const LOG_CARD: Place = [32, 152, 696, 288];
+pub const SIZE: (i32, i32) = (880, 560);
+const SIDE: i32 = 200;
+pub const LOG_TEXT: Place = [240, 116, 604, 352];
+const LOG_CARD: Place = [224, 104, 632, 376];
 
 /// In the order of the Tab key.
-pub const CONTROLS: [Control; 18] = {
+pub const CONTROLS: [Control; 21] = {
     use Kind::*;
     use Page as P;
     [
-        control(TAB, None, Tab, [172, 0, 76, 56], "Durum"),
-        control(TAB + 1, None, Tab, [252, 0, 126, 56], "Bağlantı testi"),
-        control(TAB + 2, None, Tab, [382, 0, 82, 56], "Günlük"),
-        control(TAB + 3, None, Tab, [468, 0, 82, 56], "Ayarlar"),
-        control(TAB + 4, None, Tab, [554, 0, 82, 56], "Yardım"),
-        control(NEWER, None, Secondary, [644, 11, 96, 34], "Yeni sürüm"),
-        control(TOGGLE, Some(P::Status), Primary, [608, 80, 120, 42], "Aç"),
-        control(RECONNECT, Some(P::Status), Secondary, [460, 80, 136, 42], "Yeniden bağlan"),
-        control(ROBLOX, Some(P::Status), Secondary, [524, 290, 188, 34], "Roblox'u aç"),
-        control(TEST, Some(P::Test), Primary, [596, 80, 132, 42], "Testi başlat"),
-        control(COPY_TEST, Some(P::Test), Secondary, [32, 454, 140, 40], "Raporu kopyala"),
-        control(COPY_LOG, Some(P::Log), Secondary, [32, 454, 150, 40], "Günlüğü kopyala"),
-        control(LOG_FOLDER, Some(P::Log), Secondary, [194, 454, 120, 40], "Klasörü aç"),
-        control(AUTOSTART, Some(P::Settings), Switch, [32, 152, 696, 56], "Bilgisayar açılınca başlat"),
-        control(README, Some(P::Help), Link, [32, 152, 696, 56], "BENİ OKU: kullanım ve sorun giderme"),
-        control(REPORT_PROBLEM, Some(P::Help), Link, [32, 218, 696, 56], "Sorun bildir (GitHub)"),
-        control(RELEASES, Some(P::Help), Link, [32, 284, 696, 56], "Yeni sürüm var mı bak (GitHub)"),
-        control(LICENSES, Some(P::Help), Link, [32, 350, 696, 56], "Lisanslar"),
+        control(TAB, None, Tab, [12, 84, 176, 40], "Durum"),
+        control(TAB + 1, None, Tab, [12, 128, 176, 40], "Bağlantı testi"),
+        control(TAB + 2, None, Tab, [12, 172, 176, 40], "Günlük"),
+        control(TAB + 3, None, Tab, [12, 216, 176, 40], "Ayarlar"),
+        control(TAB + 4, None, Tab, [12, 260, 176, 40], "Yardım"),
+        control(NEWER, None, Primary, [12, 460, 176, 38], "Yeni sürümü indir"),
+        control(TOGGLE, Some(P::Status), Primary, [700, 46, 136, 42], "Aç"),
+        control(RECONNECT, Some(P::Status), Secondary, [700, 96, 136, 34], "Yeniden bağlan"),
+        control(CHOICE, Some(P::Status), Choice, [228, 200, 206, 38], "Discord ve Roblox"),
+        control(CHOICE + 1, Some(P::Status), Choice, [437, 200, 206, 38], "Sadece Discord"),
+        control(CHOICE + 2, Some(P::Status), Choice, [646, 200, 206, 38], "Sadece Roblox"),
+        control(ROBLOX, Some(P::Status), Secondary, [564, 338, 276, 36], "Roblox'u aç"),
+        control(TEST, Some(P::Test), Primary, [720, 32, 136, 42], "Testi başlat"),
+        control(COPY_TEST, Some(P::Test), Secondary, [224, 496, 140, 40], "Raporu kopyala"),
+        control(COPY_LOG, Some(P::Log), Secondary, [224, 496, 150, 40], "Günlüğü kopyala"),
+        control(LOG_FOLDER, Some(P::Log), Secondary, [386, 496, 120, 40], "Klasörü aç"),
+        control(AUTOSTART, Some(P::Settings), Switch, [224, 104, 632, 56], "Bilgisayar açılınca başlat"),
+        control(README, Some(P::Help), Link, [224, 104, 632, 56], "BENİ OKU: kullanım ve sorun giderme"),
+        control(REPORT_PROBLEM, Some(P::Help), Link, [224, 170, 632, 56], "Sorun bildir (GitHub)"),
+        control(RELEASES, Some(P::Help), Link, [224, 236, 632, 56], "Yeni sürüm var mı bak (GitHub)"),
+        control(LICENSES, Some(P::Help), Link, [224, 302, 632, 56], "Lisanslar"),
     ]
 };
+
+/// What is behind a button, for its corners.
+fn behind(id: usize) -> Color {
+    match id {
+        TOGGLE | RECONNECT | ROBLOX | CHOICE..=133 => CARD,
+        NEWER | TAB..=115 => SIDEBAR,
+        _ => BACKGROUND,
+    }
+}
 
 #[derive(Default)]
 pub enum Test {
@@ -124,6 +159,7 @@ pub struct Fonts {
     pub bold: HFONT,
     pub text: HFONT,
     pub small: HFONT,
+    pub icons: HFONT,
 }
 
 pub struct View<'a> {
@@ -139,6 +175,7 @@ pub struct View<'a> {
 /// How a button is being used at the moment.
 pub struct ButtonState {
     pub pressed: bool,
+    pub hovered: bool,
     pub focused: bool,
 }
 
@@ -215,10 +252,12 @@ impl View<'_> {
     }
 
     pub fn draw(&self, c: &Canvas) {
-        // One pixel wider than the window, so that no edge shows.
-        c.fill_rect(&scaled(self.dpi, [0, 0, SIZE.0 + 1, 56]), HEADER);
-        self.mark(c, 44.0, 28.0, 13.0, self.phase_color());
-        self.text(c, "ZerionDPI", [66, 0, 104, 56], self.fonts.bold, TEXT, ONE_LINE);
+        c.fill_rect(&scaled(self.dpi, [0, 0, SIDE, SIZE.1 + 1]), SIDEBAR);
+        self.mark(c, 38.0, 42.0, 15.0, self.phase_color());
+        self.text(c, "ZerionDPI", [64, 22, 128, 40], self.fonts.bold, TEXT, ONE_LINE);
+        c.circle(self.s(29.0), self.s(526.0), self.s(4.0), self.phase_color());
+        let state = format!("{}  ·  {}", self.phase_name(), env!("CARGO_PKG_VERSION"));
+        self.text(c, &state, [42, 514, 150, 24], self.fonts.small, MUTED, ONE_LINE);
         match self.page {
             Page::Status => self.draw_status(c),
             Page::Test => self.draw_test(c),
@@ -231,85 +270,89 @@ impl View<'_> {
                 let version = concat!("Sürüm ", env!("CARGO_PKG_VERSION"), ". Ücretsiz ve açık kaynaklı.");
                 self.heading(c, "Yardım", version);
                 let note = "ZerionDPI'ın Discord veya Roblox ile bağlantısı yoktur.";
-                self.text(c, note, [32, 424, 696, 24], self.fonts.small, MUTED, ONE_LINE);
+                self.text(c, note, [224, 374, 632, 24], self.fonts.small, MUTED, ONE_LINE);
             }
         }
     }
 
     fn heading(&self, c: &Canvas, title: &str, detail: &str) {
-        self.text(c, title, [32, 74, 416, 38], self.fonts.title, TEXT, ONE_LINE);
-        self.text(c, detail, [32, 112, 540, 24], self.fonts.text, MUTED, ONE_LINE);
+        self.text(c, title, [224, 24, 480, 38], self.fonts.title, TEXT, ONE_LINE);
+        self.text(c, detail, [224, 62, 484, 24], self.fonts.text, MUTED, ONE_LINE);
     }
 
-    fn draw_status(&self, c: &Canvas) {
-        let status = self.status;
-        let title = match status.phase {
+    fn phase_name(&self) -> &'static str {
+        match self.status.phase {
             Phase::Off => "Kapalı",
             Phase::Starting => "Açılıyor",
             Phase::On => "Çalışıyor",
             Phase::Failed => "Bağlanamadı",
-        };
-        self.text(c, title, [32, 74, 416, 38], self.fonts.title, TEXT, ONE_LINE);
-        self.text(c, &status.detail, [32, 112, 416, 44], self.fonts.text, MUTED, WRAPPED);
+        }
+    }
 
-        // The computer, with one way through ZerionDPI and one past it.
-        let through =
-            if status.connected || status.roblox == State::Connected { GREEN } else { self.phase_color() };
-        let roblox = status.roblox == State::Connected;
-        let branch = |on| if on { GREEN } else { GREY };
-        c.curve(self.at(148.0, 280.0), self.at(300.0, 240.0), self.s(4.0), through);
-        c.curve(self.at(388.0, 240.0), self.at(500.0, 193.0), self.s(4.0), branch(status.connected));
-        c.curve(self.at(388.0, 240.0), self.at(500.0, 286.0), self.s(4.0), branch(roblox));
-        c.curve(self.at(148.0, 288.0), self.at(300.0, 372.0), self.s(4.0), GREY);
-        c.line(self.at(300.0, 372.0), self.at(500.0, 372.0), self.s(4.0), GREY);
-        let line = |x1, y1, x2, y2| c.line(self.at(x1, y1), self.at(x2, y2), self.s(3.0), TEXT);
-        line(74.0, 262.0, 74.0, 290.0);
-        line(74.0, 262.0, 118.0, 262.0);
-        line(118.0, 262.0, 118.0, 290.0);
-        line(64.0, 296.0, 128.0, 296.0);
-        let centered = ONE_LINE | DT_CENTER;
-        self.text(c, "Bilgisayarın", [36, 306, 120, 24], self.fonts.bold, TEXT, centered);
-        c.circle(self.s(346.0), self.s(240.0), self.s(46.0), BACKGROUND);
-        self.mark(c, 346.0, 240.0, 40.0, self.phase_color());
+    /// The card of one app: its icon, name and state, with a colored dot.
+    fn app(&self, c: &Canvas, x: i32, name: &str, icon: &str, color: Color, state: (&str, Color)) {
+        let chosen = color != GREY;
+        let border = if state.1 == GREEN { mix(CARD, GREEN, 60) } else { BORDER };
+        self.card(c, [x, 256, 308, 134], border);
+        let tile = scaled(self.dpi, [x + 16, 272, 44, 44]);
+        c.fill_rounded(&tile, self.s(10.0), if chosen { color } else { BUTTON });
+        let ink = if chosen { TEXT } else { MUTED };
+        c.text(icon, &tile, self.fonts.icons, ink, ONE_LINE | DT_CENTER);
+        self.text(c, name, [x + 74, 270, 218, 24], self.fonts.bold, ink, ONE_LINE);
+        c.circle(self.s(x as f32 + 79.0), self.s(306.0), self.s(4.0), state.1);
+        self.text(c, state.0, [x + 90, 295, 206, 22], self.fonts.small, MUTED, ONE_LINE);
+    }
 
+    fn draw_status(&self, c: &Canvas) {
+        let status = self.status;
+        let color = self.phase_color();
+        self.card(c, [224, 24, 632, 128], BORDER);
+        c.circle(self.s(282.0), self.s(88.0), self.s(42.0), mix(CARD, color, 22));
+        self.mark(c, 282.0, 88.0, 32.0, color);
+        self.text(c, self.phase_name(), [342, 40, 346, 38], self.fonts.title, TEXT, ONE_LINE);
+        self.text(c, &status.detail, [342, 80, 346, 62], self.fonts.text, MUTED, WRAPPED);
+
+        let question = "Hangisi için çalışsın?";
+        self.text(c, question, [224, 164, 632, 26], self.fonts.bold, TEXT, ONE_LINE);
+        self.card(c, [224, 196, 632, 46], BORDER);
+
+        let unused = ("Seçili değil, dokunulmaz", GREY);
         let discord = match (status.phase, status.connected) {
-            (_, true) => "Bağlı. Mesajlar, resimler",
-            (Phase::On, _) => "Açılması bekleniyor",
-            (Phase::Starting, _) => "Hazırlanıyor",
-            _ => "Bağlı değil",
+            _ if !status.apps.discord() => unused,
+            (_, true) => ("Bağlı", GREEN),
+            (Phase::On, _) => ("Açılması bekleniyor", AMBER),
+            (Phase::Starting, _) => ("Hazırlanıyor", AMBER),
+            _ => ("Bağlı değil", GREY),
         };
-        let games = "Doğrudan gider, dokunulmaz";
         let progress;
-        let roblox_text = match status.roblox {
-            State::NotInstalled => "Kurulu değil",
-            State::Closed => "Kapalı",
+        let roblox = match status.roblox {
+            _ if !status.apps.roblox() => unused,
+            State::NotInstalled => ("Kurulu değil", GREY),
+            State::Closed => ("Kapalı", GREY),
             State::Downloading(percent) => {
                 progress = format!("İndiriliyor: %{percent}");
-                &progress
+                (progress.as_str(), AMBER)
             }
-            State::Installing => "Kuruluyor, bitince açılır",
-            State::Opening => "Açılıyor",
-            State::Connected => "Bağlı",
-            State::Outside => "ZerionDPI dışında açık",
-            State::Failed => "Olmadı. Günlük'e bak",
+            State::Installing => ("Kuruluyor, bitince açılır", AMBER),
+            State::Opening => ("Açılıyor", AMBER),
+            State::Connected => ("Bağlı", GREEN),
+            State::Outside => ("ZerionDPI dışında açık", AMBER),
+            State::Failed => ("Olmadı. Günlük'e bak", RED),
         };
-        let border = |on| if on { GREEN } else { BORDER };
-        for (y, h, border, name, detail) in [
-            (162, 62, border(status.connected), "Discord", discord),
-            (236, 98, border(roblox), "Roblox", roblox_text),
-            (346, 56, BORDER, "Diğer oyun ve programlar", games),
-        ] {
-            self.card(c, [508, y, 220, h], border);
-            self.text(c, name, [526, y + 7, 190, 24], self.fonts.bold, TEXT, ONE_LINE);
-            self.text(c, detail, [526, y + 30, 190, 20], self.fonts.small, MUTED, ONE_LINE);
+        let tile = |chosen, color| if chosen { color } else { GREY };
+        self.app(c, 224, "Discord", "\u{e8bd}", tile(status.apps.discord(), 0x5865f2), discord);
+        self.app(c, 548, "Roblox", "\u{e7fc}", tile(status.apps.roblox(), 0x2f7fd6), roblox);
+        let note = |x, text| {
+            self.text(c, text, [x, 338, 276, 36], self.fonts.small, MUTED, ONE_LINE);
+        };
+        if status.apps.discord() {
+            note(240, "Ses doğrudan Discord'a gider");
+        }
+        if roblox.1 == GREEN {
+            note(564, "Oyun doğrudan Roblox'a bağlanır");
         }
 
-        if roblox {
-            let note = "Oyun doğrudan bağlanır";
-            self.text(c, note, [526, 296, 196, 20], self.fonts.small, MUTED, ONE_LINE);
-        }
-
-        c.line(self.at(32.0, 410.0), self.at(728.0, 410.0), self.s(1.0), BORDER);
+        self.card(c, [224, 404, 632, 66], BORDER);
         let running = status.running;
         let facts = [
             ("Yöntem", running.map_or("-".into(), |(method, _)| method.to_string())),
@@ -317,13 +360,15 @@ impl View<'_> {
             ("Açık kalma süresi", running.map_or("-".into(), |(_, since)| uptime(since.elapsed()))),
             ("Başlangıç", if self.autostart { "Otomatik" } else { "Elle" }.into()),
         ];
-        for (x, (name, value)) in [32, 210, 388, 566].into_iter().zip(&facts) {
-            self.text(c, name, [x, 422, 170, 20], self.fonts.small, MUTED, ONE_LINE);
-            self.text(c, value, [x, 442, 170, 24], self.fonts.bold, TEXT, ONE_LINE);
+        for (x, (name, value)) in [240, 394, 548, 702].into_iter().zip(&facts) {
+            self.text(c, name, [x, 414, 146, 20], self.fonts.small, MUTED, ONE_LINE);
+            self.text(c, value, [x, 435, 146, 24], self.fonts.bold, TEXT, ONE_LINE);
         }
-        self.text(c, "Son işlem", [32, 480, 70, 22], self.fonts.small, MUTED, ONE_LINE);
+        self.text(c, "Son işlem", [224, 484, 70, 22], self.fonts.small, MUTED, ONE_LINE);
         let last = if self.last_event.is_empty() { "Henüz işlem yok" } else { self.last_event };
-        self.text(c, last, [104, 480, 624, 22], self.fonts.small, TEXT, ONE_LINE);
+        self.text(c, last, [296, 484, 560, 22], self.fonts.small, TEXT, ONE_LINE);
+        let others = "Diğer oyun ve programlar doğrudan bağlanır, ZerionDPI onlara dokunmaz.";
+        self.text(c, others, [224, 510, 632, 22], self.fonts.small, MUTED, ONE_LINE);
     }
 
     fn draw_test(&self, c: &Canvas) {
@@ -339,22 +384,22 @@ impl View<'_> {
             },
         };
         self.heading(c, "Bağlantı testi", &detail);
-        self.card(c, [32, 152, 342, 288], BORDER);
-        self.card(c, [386, 152, 342, 288], BORDER);
-        self.text(c, "Yöntemler", [52, 164, 300, 28], self.fonts.bold, TEXT, ONE_LINE);
-        self.text(c, "Discord ve Roblox sunucuları", [406, 164, 300, 28], self.fonts.bold, TEXT, ONE_LINE);
+        self.card(c, [224, 104, 308, 376], BORDER);
+        self.card(c, [548, 104, 308, 376], BORDER);
+        self.text(c, "Yöntemler", [240, 118, 276, 28], self.fonts.bold, TEXT, ONE_LINE);
+        self.text(c, "Discord ve Roblox sunucuları", [564, 118, 276, 28], self.fonts.bold, TEXT, ONE_LINE);
         let Test::Done(reports) = self.test else {
-            for x in [52, 406] {
-                self.text(c, "Henüz sonuç yok", [x, 198, 300, 28], self.fonts.text, MUTED, ONE_LINE);
+            for x in [240, 564] {
+                self.text(c, "Henüz sonuç yok", [x, 152, 276, 28], self.fonts.text, MUTED, ONE_LINE);
             }
             return;
         };
         let row = |x: i32, i: usize, ok: bool, name: &str, result: &str| {
-            let y = 200 + 32 * i as i32;
+            let y = 158 + 42 * i as i32;
             self.check(c, x as f32, y as f32 + 14.0, ok);
-            self.text(c, name, [x + 24, y, 180, 28], self.fonts.text, TEXT, ONE_LINE);
+            self.text(c, name, [x + 24, y, 166, 28], self.fonts.text, TEXT, ONE_LINE);
             let right = ONE_LINE | DT_RIGHT;
-            self.text(c, result, [x + 190, y, 112, 28], self.fonts.text, MUTED, right);
+            self.text(c, result, [x + 190, y, 86, 28], self.fonts.text, MUTED, right);
         };
         let total = reports[0].hosts.len();
         for (i, r) in reports.iter().enumerate() {
@@ -364,75 +409,88 @@ impl View<'_> {
                 n if n == total => "çalışıyor".into(),
                 n => format!("{n}/{total} açık"),
             };
-            row(52, i, r.passed() == total, name, &result);
+            row(240, i, r.passed() == total, name, &result);
         }
         let Some(best) = probe::best(&reports[1..]).or(reports.get(1)) else { return };
         for (i, (host, result)) in best.hosts.iter().zip(&best.results).enumerate() {
             let text = result.as_ref().map_or("ulaşılamadı".into(), |t| format!("{} ms", t.as_millis()));
-            row(406, i, result.is_ok(), host, &text);
+            row(564, i, result.is_ok(), host, &text);
         }
     }
 
     fn draw_settings(&self, c: &Canvas) {
         self.heading(c, "Ayarlar", "Yönetici izni gerekmez.");
-        self.card(c, [32, 224, 696, 216], BORDER);
+        self.card(c, [224, 176, 632, 236], BORDER);
         let title = "Bilgisayarında neyi değiştirir?";
-        self.text(c, title, [52, 238, 656, 28], self.fonts.bold, TEXT, ONE_LINE);
+        self.text(c, title, [244, 190, 592, 28], self.fonts.bold, TEXT, ONE_LINE);
         let text =
             "Discord'un ayar dosyasına güncellemeler için tek satır ekler. ZerionDPI kapanınca siler.\n\n\
              Açtığı Roblox'a, yalnızca o çalışırken geçerli bir proxy bilgisi verir. Oyuna dokunmaz.\n\n\
              Yukarıdaki seçenek açıksa sana ait bir başlangıç kaydı ekler. Seçeneği kapatınca siler.\n\n\
              Sürücü, DNS, sistem proxy'si ve sertifikalar aynı kalır.";
-        self.text(c, text, [52, 272, 656, 160], self.fonts.text, MUTED, WRAPPED);
+        self.text(c, text, [244, 226, 592, 176], self.fonts.text, MUTED, WRAPPED);
     }
 
     /// `r` is the whole button, starting at 0, 0.
     pub fn draw_button(&self, c: &Canvas, control: &Control, text: &str, r: &RECT, state: ButtonState) {
-        let (w, h) = (r.right as f32, r.bottom as f32);
-        let middle = h / 2.0;
+        let (w, middle) = (r.right as f32, r.bottom as f32 / 2.0);
         // While on, the switch steps back behind the state it shows.
         let on = control.id == TOGGLE && self.status.phase != Phase::Off;
         let kind = if on { Kind::Secondary } else { control.kind };
-
-        if kind == Kind::Tab {
-            c.fill_rect(r, HEADER);
-            let selected = control.id == TAB + self.page as usize;
-            let color = if selected || state.pressed { TEXT } else { MUTED };
-            c.text(text, r, self.fonts.text, color, ONE_LINE | DT_CENTER);
-            if selected {
-                let (y, inset) = (h - self.s(2.5), self.s(14.0));
-                c.line((inset, y), (w - inset, y), self.s(3.0), GREEN);
-            }
-            if state.focused {
-                let inner = RECT { left: 2, top: 8, right: r.right - 2, bottom: r.bottom - 8 };
-                c.outline_rounded(&inner, self.s(6.0), self.s(2.0), FOCUS);
-            }
-            return;
-        }
-
-        c.fill_rect(
-            r,
-            match control.id {
-                NEWER => HEADER,
-                ROBLOX => CARD,
-                _ => BACKGROUND,
-            },
-        );
-        let fill = match (kind, state.pressed) {
-            (Kind::Primary, false) => GREEN_BUTTON,
-            (Kind::Primary, true) => GREEN_PRESSED,
-            (_, true) => PRESSED,
-            (Kind::Secondary, false) => BUTTON,
-            _ => CARD,
+        let selected = match kind {
+            Kind::Tab => control.id == TAB + self.page as usize,
+            Kind::Choice => Apps::ALL.get(control.id - CHOICE) == Some(&self.status.apps),
+            _ => false,
         };
-        c.fill_rounded(r, self.s(10.0), fill);
+        let behind = behind(control.id);
+        let fill = match kind {
+            Kind::Primary => ACCENT,
+            Kind::Choice if selected => ACCENT,
+            Kind::Tab if selected => mix(SIDEBAR, TEXT, 10),
+            Kind::Secondary => BUTTON,
+            Kind::Switch | Kind::Link => CARD,
+            Kind::Tab | Kind::Choice => behind,
+        };
+        let fill = match (state.pressed, state.hovered) {
+            (true, _) => mix(fill, BACKGROUND, 25),
+            (_, true) => mix(fill, TEXT, 8),
+            _ => fill,
+        };
+        c.fill_rect(r, behind);
+        c.fill_rounded(r, self.s(8.0), fill);
+        if matches!(kind, Kind::Switch | Kind::Link) {
+            c.outline_rounded(r, self.s(8.0), self.s(1.0), BORDER);
+        }
         if state.focused {
             let edge = self.s(1.0) as i32;
             let inner = RECT { left: edge, top: edge, right: r.right - edge, bottom: r.bottom - edge };
-            c.outline_rounded(&inner, self.s(9.0), self.s(2.0), FOCUS);
+            c.outline_rounded(&inner, self.s(7.0), self.s(2.0), FOCUS);
         }
-        if matches!(kind, Kind::Primary | Kind::Secondary) {
-            return c.text(text, r, self.fonts.bold, TEXT, ONE_LINE | DT_CENTER);
+        match kind {
+            Kind::Primary | Kind::Secondary | Kind::Choice => {
+                let color = if kind == Kind::Choice && !selected { MUTED } else { TEXT };
+                return c.text(text, r, self.fonts.bold, color, ONE_LINE | DT_CENTER);
+            }
+            Kind::Tab => {
+                let color = if selected || state.hovered { TEXT } else { MUTED };
+                let (mut icon, mut label) = (*r, *r);
+                icon.right = self.s(44.0) as i32;
+                label.left = icon.right;
+                c.text(
+                    Page::ALL[control.id - TAB].icon(),
+                    &icon,
+                    self.fonts.icons,
+                    color,
+                    ONE_LINE | DT_CENTER,
+                );
+                c.text(text, &label, self.fonts.text, color, ONE_LINE);
+                if selected {
+                    let x = self.s(3.0);
+                    c.line((x, middle - self.s(7.0)), (x, middle + self.s(7.0)), self.s(3.0), ACCENT);
+                }
+                return;
+            }
+            Kind::Switch | Kind::Link => {}
         }
 
         let mut label = *r;
@@ -460,6 +518,15 @@ impl View<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_page_and_choice_has_its_button() {
+        let count = |kind| CONTROLS.iter().filter(|c| c.kind == kind).count();
+        assert_eq!((count(Kind::Tab), count(Kind::Choice)), (Page::ALL.len(), Apps::ALL.len()));
+        for (i, apps) in Apps::ALL.iter().enumerate() {
+            assert!(CONTROLS.iter().any(|c| c.id == CHOICE + i && c.text == apps.name()));
+        }
+    }
 
     #[test]
     fn tells_the_uptime_in_words() {

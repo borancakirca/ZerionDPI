@@ -120,14 +120,6 @@ impl Canvas {
         });
     }
 
-    /// A smooth S-shaped connection between two points.
-    pub fn curve(&self, from: (f32, f32), to: (f32, f32), width: f32, color: Color) {
-        let middle = (from.0 + to.0) / 2.0;
-        self.pen(width, color, |pen| unsafe {
-            GdipDrawBezier(self.graphics, pen, from.0, from.1, middle, from.1, middle, to.1, to.0, to.1);
-        });
-    }
-
     pub fn text(&self, text: &str, r: &RECT, font: HFONT, color: Color, format: DRAW_TEXT_FORMAT) {
         let chars: Vec<u16> = text.encode_utf16().collect();
         let mut r = *r;

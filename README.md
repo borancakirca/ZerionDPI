@@ -4,7 +4,7 @@ Türkiye'de Discord ve Roblox'u açan, **başka hiçbir programa dokunmayan** a�
 
 *DPI bypass for Discord and Roblox only, on Windows. No driver, no admin rights, no system-wide changes.*
 
-**[ZerionDPI-Setup.exe indir](https://github.com/borancakirca/ZerionDPI/releases)**
+**[ZerionDPI-Setup.exe indir](https://github.com/borancakirca/ZerionDPI/releases/latest/download/ZerionDPI-Setup.exe)** (tek dosya; BENİ OKU ve lisanslar da içinde)
 
 > **Durum:** Windows'ta, Türk Telekom hattında denendi. Discord açıldı, mesajlar ve resimler geldi, ses kanalına bağlandı. Roblox kuruldu ve oyun açıldı. Valorant açıkken de denendi, sorun çıkmadı. Her değişiklikte, DNS engeli taklit edilen bir makinede gerçek Discord'un sohbet sunucusuna bağlandığı ve gerçek Roblox'un kurulduğu otomatik test ediliyor. Diğer servis sağlayıcılar henüz denenmedi.
 
@@ -25,6 +25,8 @@ GoodbyeDPI ve zapret, WinDivert adlı bir çekirdek sürücüsüyle bilgisayarı
 2. ZerionDPI'ı aç ve **Aç** düğmesine bas. Discord açılır; zaten açıksa **bir kez kapanıp yeniden açılır**.
 3. Pencereyi kapatabilirsin, saatin yanındaki simgede çalışmaya devam eder.
 
+**Yalnızca birini istiyorsan** Durum sayfasında **Sadece Discord** veya **Sadece Roblox** seç. Seçmediğin uygulamaya ZerionDPI dokunmaz. Seçim hatırlanır.
+
 **Roblox için** Durum sayfasındaki **Roblox'u kur** veya **Roblox'u aç** düğmesine bas. Kurucu Roblox'un kendi sitesinden iner ve imzası kontrol edilmeden çalıştırılmaz. ZerionDPI açıkken Roblox'u kendi simgesinden açarsan birkaç saniye sonra bir kez kapanıp ZerionDPI ile yeniden açılır.
 
 - **Ayarlar > Bilgisayar açılınca başlat** açıksa ZerionDPI her açılışta hazır olur; Discord'u kendi simgesinden her zamanki gibi açman yeterli.
@@ -32,7 +34,7 @@ GoodbyeDPI ve zapret, WinDivert adlı bir çekirdek sürücüsüyle bilgisayarı
 
 | Sayfa | Ne gösterir? |
 | --- | --- |
-| Durum | Discord ve Roblox'un bağlantısı, kullanılan yöntem ve son işlem |
+| Durum | Hangi uygulama için çalışacağı, Discord ve Roblox'un bağlantısı, kullanılan yöntem ve son işlem |
 | Bağlantı testi | Hangi yöntemin hattında çalıştığı; raporu kopyalayabilirsin |
 | Günlük | ZerionDPI'ın yaptığı her işlem |
 | Ayarlar | Bilgisayar açılınca başlatma |
@@ -46,6 +48,7 @@ Sorun bildirirken **Bağlantı testi** sayfasındaki raporu ve **Günlük** sayf
 
 - Discord'un kendi ayar dosyasına (`%APPDATA%\discord\settings.json`) tek satır ekler: `NEW_UPDATE_ENDPOINT`. Discord'un güncelleyicisi başka bir proxy ayarı tanımaz. ZerionDPI kapanınca satır silinir.
 - Açtığı Roblox'a `HTTPS_PROXY` değişkenini verir. Bu yalnızca o Roblox süreci için geçerlidir, Windows'un ortam değişkenlerine yazılmaz.
+- Günlüğü ve uygulama seçimini kendi klasöründe (`%LOCALAPPDATA%\ZerionDPI`) tutar. Kaldırınca klasör silinir.
 - "Bilgisayar açılınca başlat" açıksa senin kullanıcına ait bir başlangıç kaydı ekler. Seçeneği kapatınca silinir.
 
 Bunun dışında hiçbir şeye dokunmaz: sürücü, servis, sertifika, DNS, sistem proxy'si ve Windows'un ortam değişkenleri aynı kalır. Bunu [her değişiklikte çalışan test](.github/scripts/windows-test.ps1) denetler.
@@ -75,7 +78,7 @@ Sertifika kurmaz; mesajlarını, girişini ve diğer şifreli trafiğini okuyama
 cargo build --release
 ```
 
-Kurulum dosyası [Inno Setup](https://jrsoftware.org/isinfo.php) ile `installer/ZerionDPI.iss` üzerinden üretilir. GitHub Actions her değişiklikte Windows'ta test edip kurulum dosyasını hazırlar; `v0.2.0` gibi bir etiket gönderilince Release oluşturur.
+Kurulum dosyası [Inno Setup](https://jrsoftware.org/isinfo.php) ile `installer/ZerionDPI.iss` üzerinden üretilir. GitHub Actions her değişiklikte Windows'ta test edip kurulum dosyasını hazırlar; `v0.3.0` gibi bir etiket gönderilince Release oluşturur.
 
 ## Lisans
 

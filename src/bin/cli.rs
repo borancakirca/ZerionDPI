@@ -109,7 +109,7 @@ fn serve(port: u16, method: Option<Strategy>, verbose: bool) -> Result<(), Strin
     // Loopback only: other devices on the network can not reach it.
     let listener =
         TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("{port} portu açılamadı ({e})"))?;
-    let _engine = Engine::start(listener, method, verbose)?;
+    let _engine = Engine::start(listener, probe::DISCORD, method, verbose)?;
     println!("Yerel proxy hazır: 127.0.0.1:{port}  (durdurmak için Ctrl+C)");
     loop {
         std::thread::park();

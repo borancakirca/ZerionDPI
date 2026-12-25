@@ -20,13 +20,18 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Finds a method that works here (unless one is given) and starts
-    /// accepting connections on `listener`.
-    pub fn start(listener: TcpListener, method: Option<Strategy>, verbose: bool) -> Result<Engine, String> {
+    /// Finds a method that opens `servers` here (unless one is given) and
+    /// starts accepting connections on `listener`.
+    pub fn start(
+        listener: TcpListener,
+        servers: &'static [&'static str],
+        method: Option<Strategy>,
+        verbose: bool,
+    ) -> Result<Engine, String> {
         let dns = Resolver::default();
         let method = match method {
             Some(m) => m,
-            None => pick_method(&dns)?,
+            None => pick_method(&dns, servers)?,
         };
         let lookup = move |host: &str, port| net::discord_addrs(&dns, host, port);
         Self::serve(listener, method, Proxy::new(Box::new(lookup), method, verbose))
@@ -62,14 +67,14 @@ impl Drop for Engine {
     }
 }
 
-fn pick_method(dns: &Resolver) -> Result<Strategy, String> {
+fn pick_method(dns: &Resolver, servers: &'static [&'static str]) -> Result<Strategy, String> {
     log!("Bağlantı test ediliyor...");
-    let reports = probe::run(dns, probe::DISCORD, &Strategy::BYPASS);
-    let total = probe::DISCORD.len();
+    let reports = probe::run(dns, servers, &Strategy::BYPASS);
+    let total = servers.len();
     for r in &reports {
-        log!("  {:<18} {}/{total} Discord sunucusu açık", r.strategy.name(), r.passed());
+        log!("  {:<18} {}/{total} sunucu açık", r.strategy.name(), r.passed());
     }
-    let best = probe::best(&reports).ok_or("Discord'a ulaşılamadı. İnternet bağlantını kontrol et.")?;
+    let best = probe::best(&reports).ok_or("Sunuculara ulaşılamadı. İnternet bağlantını kontrol et.")?;
     log!("Seçilen yöntem: {}", best.strategy.name());
     Ok(best.strategy)
 }

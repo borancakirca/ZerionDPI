@@ -1,3 +1,4 @@
+pub mod apps;
 #[cfg(windows)]
 pub mod controller;
 #[cfg(any(windows, test))]

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 pub const DISCORD: &[&str] =
     &["discord.com", "gateway.discord.gg", "cdn.discordapp.com", "updates.discord.com"];
+pub const ROBLOX: &[&str] = &["www.roblox.com", "apis.roblox.com", "gamejoin.roblox.com"];
 pub const ALL: &[&str] = &[
     "discord.com",
     "gateway.discord.gg",

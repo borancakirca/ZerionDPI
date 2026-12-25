@@ -17,6 +17,12 @@ KURULUM
    https://github.com/borancakirca/ZerionDPI/releases
 
 
+HANGİ UYGULAMA?
+---------------
+Durum sayfasında "Discord ve Roblox", "Sadece Discord" veya "Sadece Roblox"
+seç. ZerionDPI seçmediğin uygulamaya dokunmaz. Seçimin hatırlanır.
+
+
 KULLANIM: DISCORD
 -----------------
 - ZerionDPI'ı aç ve "Aç" düğmesine bas. Discord açılır. Zaten açıksa bir kez
@@ -70,6 +76,8 @@ BİLGİSAYARDA NEYİ DEĞİŞTİRİR?
   ekler: NEW_UPDATE_ENDPOINT. ZerionDPI kapanınca satırı siler.
 - Açtığı Roblox'a, yalnızca o çalışırken geçerli bir proxy bilgisi verir
   (HTTPS_PROXY). Windows'un ayarlarına yazmaz.
+- Günlüğü ve uygulama seçimini %LOCALAPPDATA%\ZerionDPI klasöründe tutar.
+  Kaldırınca klasör silinir.
 - "Bilgisayar açılınca başlat" açıksa kullanıcına ait bir başlangıç kaydı
   ekler. Seçeneği kapatınca kayıt silinir.
 

@@ -13,7 +13,9 @@ use windows_sys::core::{w, PCWSTR};
 use windows_sys::Win32::Foundation::{
     GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
-use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use windows_sys::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
@@ -35,6 +37,7 @@ use windows_sys::Win32::UI::Shell::{
     NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use zeriondpi::apps::Apps;
 use zeriondpi::controller::{Controller, Phase};
 use zeriondpi::dns::Resolver;
 use zeriondpi::roblox::State;
@@ -55,6 +58,7 @@ const MENU_SHOW: usize = 201;
 const MENU_EXIT: usize = 202;
 const MENU_LOG: usize = 203;
 const TIMER: usize = 1;
+const HOVER_TIMER: usize = 2;
 
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 
@@ -72,6 +76,8 @@ struct Ui {
     controller: OnceCell<Controller>,
     taskbar_created: u32,
     told_about_tray: Cell<bool>,
+    /// The button under the mouse.
+    hovered: Cell<HWND>,
 }
 
 thread_local! {
@@ -131,6 +137,7 @@ pub fn run(argument: Option<&str>) {
                 controller: OnceCell::new(),
                 taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
                 told_about_tray: Cell::new(false),
+                hovered: Cell::new(null_mut()),
             });
         });
         let (width, height) = outer_size(dpi);
@@ -154,6 +161,9 @@ pub fn run(argument: Option<&str>) {
         }
         let dark = 1;
         DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&raw const dark).cast(), 4);
+        // Windows 10 does not know this one and keeps its own color.
+        let caption = paint::colorref(view::BACKGROUND);
+        DwmSetWindowAttribute(window, DWMWA_CAPTION_COLOR as u32, (&raw const caption).cast(), 4);
 
         with_ui(|ui| {
             let target = window as isize;
@@ -267,7 +277,13 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wp: WPARAM, lp: LP
             return with_ui(|ui| ui.log_brush as LRESULT);
         }
         WM_SHOWWINDOW => with_ui(|ui| ui.shown(wp != 0)),
+        WM_TIMER if wp == HOVER_TIMER => with_ui(|ui| ui.look_for_mouse()),
         WM_TIMER => with_ui(|ui| ui.refresh()),
+        // Also sent for the buttons, whenever the mouse moves over them.
+        WM_SETCURSOR => {
+            with_ui(|ui| ui.hover(wp as HWND));
+            return DefWindowProcW(window, msg, wp, lp);
+        }
         WM_TESTED => with_ui(|ui| ui.test_changed()),
         WM_STATUS => with_ui(|ui| ui.status_changed()),
         WM_SHOW => with_ui(|ui| ui.show()),
@@ -350,7 +366,7 @@ impl Ui {
 
     unsafe fn set_dpi(&self, dpi: u32) {
         self.dpi.set(dpi);
-        let font = |size: i32, weight: u32| {
+        let font = |size: i32, weight: u32, name: PCWSTR| {
             CreateFontW(
                 -size * dpi as i32 / 96,
                 0,
@@ -365,17 +381,18 @@ impl Ui {
                 CLIP_DEFAULT_PRECIS as u32,
                 CLEARTYPE_QUALITY as u32,
                 0,
-                w!("Segoe UI"),
+                name,
             )
         };
         let old = self.fonts.replace(Fonts {
-            title: font(26, FW_SEMIBOLD),
-            bold: font(15, FW_SEMIBOLD),
-            text: font(15, FW_NORMAL),
-            small: font(13, FW_NORMAL),
+            title: font(26, FW_SEMIBOLD, w!("Segoe UI")),
+            bold: font(15, FW_SEMIBOLD, w!("Segoe UI")),
+            text: font(15, FW_NORMAL, w!("Segoe UI")),
+            small: font(13, FW_NORMAL, w!("Segoe UI")),
+            icons: font(17, FW_NORMAL, w!("Segoe MDL2 Assets")),
         });
         SendMessageW(self.control(LOG_VIEW), WM_SETFONT, self.fonts.borrow().small as WPARAM, 0);
-        for font in [old.title, old.bold, old.text, old.small] {
+        for font in [old.title, old.bold, old.text, old.small, old.icons] {
             DeleteObject(font);
         }
         let places = CONTROLS.iter().map(|c| (c.id, c.place)).chain([(LOG_VIEW, view::LOG_TEXT)]);
@@ -451,7 +468,9 @@ impl Ui {
             view::REPORT_PROBLEM => self.open(&format!("{REPOSITORY}/issues/new")),
             view::RELEASES | view::NEWER => self.open(&format!("{REPOSITORY}/releases/latest")),
             _ => {
-                if let Some(page) = id.checked_sub(view::TAB).and_then(|i| Page::ALL.get(i)) {
+                if let Some(apps) = id.checked_sub(view::CHOICE).and_then(|i| Apps::ALL.get(i)) {
+                    self.controller().choose(*apps);
+                } else if let Some(page) = id.checked_sub(view::TAB).and_then(|i| Page::ALL.get(i)) {
                     self.open_page(*page);
                 }
             }
@@ -528,7 +547,11 @@ impl Ui {
 
     /// What the button on the Roblox card does now; `None` while it is busy.
     fn roblox_button(&self) -> Option<PCWSTR> {
-        match self.controller.get()?.status().roblox {
+        let status = self.controller.get()?.status();
+        if !status.apps.roblox() {
+            return None;
+        }
+        match status.roblox {
             State::NotInstalled => Some(w!("Roblox'u kur")),
             State::Closed => Some(w!("Roblox'u aç")),
             State::Outside => Some(w!("ZerionDPI ile yeniden aç")),
@@ -545,6 +568,31 @@ impl Ui {
         SetWindowTextW(self.control(view::TOGGLE), name);
         self.arrange();
         self.tray(NIM_MODIFY, None);
+    }
+
+    /// Lights up the button under the mouse.
+    unsafe fn hover(&self, over: HWND) {
+        let button = CONTROLS.iter().any(|c| self.control(c.id) == over);
+        let over = if button { over } else { null_mut() };
+        let before = self.hovered.replace(over);
+        if before == over {
+            return;
+        }
+        for changed in [before, over].into_iter().filter(|w| !w.is_null()) {
+            InvalidateRect(changed, null(), 0);
+        }
+        if over.is_null() {
+            KillTimer(self.window.get(), HOVER_TIMER);
+        } else {
+            SetTimer(self.window.get(), HOVER_TIMER, 100, None);
+        }
+    }
+
+    /// Nothing tells us that the mouse left the window, so this looks.
+    unsafe fn look_for_mouse(&self) {
+        let mut at = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut at);
+        self.hover(WindowFromPoint(at));
     }
 
     /// The panel keeps itself up to date only while it is open.
@@ -699,6 +747,7 @@ impl Ui {
         let text = String::from_utf16_lossy(&text[..length as usize]);
         let state = ButtonState {
             pressed: item.itemState & ODS_SELECTED != 0,
+            hovered: item.hwndItem == self.hovered.get(),
             focused: item.itemState & ODS_FOCUS != 0 && item.itemState & ODS_NOFOCUSRECT == 0,
         };
         let c = Canvas::new(item.hDC);

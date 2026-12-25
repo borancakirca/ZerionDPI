@@ -129,6 +129,24 @@ Shot 'kapali'
 Click 101
 Check 'Acinca Discord kendisi acildi' (Until 40 { (Discord-Main).CommandLine -match '--proxy-server=https=127.0.0.1:' })
 
+# --- Only one of the apps; the other is left alone
+$choice = "$env:LOCALAPPDATA\ZerionDPI\uygulamalar.txt"
+Click 101
+[void](Until 20 { -not (Get-Process Discord -EA 0) })
+Click 133
+Check 'Secim hatirlandi' (Until 5 { (Get-Content $choice -Encoding utf8 -EA 0) -eq 'Sadece Roblox' })
+Click 101
+Check 'Sadece Roblox ile acildi' (Until 40 { Select-String 'ZerionDPI açık. Seçim: Sadece Roblox' $log -Encoding utf8 })
+Start-Sleep 6
+Shot 'sadece-roblox'
+Check 'Sadece Roblox seciliyken Discord acilmadi' (-not (Discord-Main))
+Check 'Sadece Roblox seciliyken Discord ayari yok' (-not (Test-Path $settings) -or -not (Select-String 'NEW_UPDATE_ENDPOINT' $settings))
+Click 132
+Check 'Sadece Discord secildi' (Until 10 { (Test-Path $settings) -and (Select-String 'NEW_UPDATE_ENDPOINT' $settings) })
+Start-Sleep 1
+Shot 'sadece-discord'
+Click 131
+
 # --- The start-up switch
 Click 114
 Click 102

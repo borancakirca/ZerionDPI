@@ -1,6 +1,7 @@
 //! The background thread behind the on/off switch: runs the engine and makes
-//! sure Discord and Roblox, and nothing else, use it.
+//! sure the chosen apps (Discord, Roblox), and nothing else, use it.
 
+use crate::apps::Apps;
 use crate::discord::{self, Discord};
 use crate::engine::{Engine, DEFAULT_PORT};
 use crate::roblox::{self, Verdict, Watch};
@@ -29,6 +30,8 @@ pub enum Phase {
 pub struct Status {
     pub phase: Phase,
     pub detail: String,
+    /// The apps that are looked after.
+    pub apps: Apps,
     /// Discord is running and uses ZerionDPI.
     pub connected: bool,
     pub roblox: roblox::State,
@@ -39,9 +42,11 @@ pub struct Status {
 }
 
 enum Command {
+    /// With `open`, the chosen app is opened too.
     On {
-        open_discord: bool,
+        open: bool,
     },
+    Apps(Apps),
     /// Installs or opens Roblox, turning on first if needed.
     Roblox,
     Off,
@@ -57,9 +62,11 @@ pub struct Controller {
 impl Controller {
     /// `changed` is called from the background thread after a status change.
     pub fn new(changed: impl Fn() + Send + Sync + 'static) -> Controller {
+        let apps = Apps::load();
         let status = Arc::new(Mutex::new(Status {
             phase: Phase::Off,
-            detail: OFF.into(),
+            detail: off_text(apps).into(),
+            apps,
             connected: false,
             roblox: roblox_at_rest(),
             newer: None,
@@ -69,6 +76,7 @@ impl Controller {
         let worker = Worker {
             status: status.clone(),
             changed: Arc::new(changed),
+            apps,
             engine: None,
             started: Instant::now(),
             connected: false,
@@ -88,8 +96,12 @@ impl Controller {
         self.status.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    pub fn turn_on(&self, open_discord: bool) {
-        let _ = self.commands.send(Command::On { open_discord });
+    pub fn turn_on(&self, open: bool) {
+        let _ = self.commands.send(Command::On { open });
+    }
+
+    pub fn choose(&self, apps: Apps) {
+        let _ = self.commands.send(Command::Apps(apps));
     }
 
     pub fn open_roblox(&self) {
@@ -109,7 +121,13 @@ impl Controller {
     }
 }
 
-const OFF: &str = "Aç'a basınca Discord da açılır. Roblox'un kendi düğmesi var.";
+fn off_text(apps: Apps) -> &'static str {
+    match apps {
+        Apps::Both => "Aç'a basınca Discord da açılır. Roblox'un kendi düğmesi var.",
+        Apps::Discord => "Aç'a basınca Discord da açılır.",
+        Apps::Roblox => "Aç'a basınca Roblox da açılır.",
+    }
+}
 
 /// How far the installation of Roblox is.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -135,6 +153,7 @@ fn roblox_at_rest() -> roblox::State {
 struct Worker {
     status: Arc<Mutex<Status>>,
     changed: Arc<dyn Fn() + Send + Sync>,
+    apps: Apps,
     engine: Option<Engine>,
     started: Instant,
     connected: bool,
@@ -161,11 +180,24 @@ impl Worker {
                 commands.recv().map_err(|_| RecvTimeoutError::Disconnected)
             };
             match command {
-                Ok(Command::On { open_discord }) => {
+                Ok(Command::On { open }) => {
                     on = true;
-                    self.open_discord = open_discord;
+                    self.open_discord = open && self.apps.discord();
+                    // Never restarts a game, and never installs one unasked.
+                    self.open_roblox = open
+                        && self.apps == Apps::Roblox
+                        && roblox::find_installed().is_some()
+                        && !roblox::is_running();
                     retry_at = Instant::now();
                 }
+                Ok(Command::Apps(apps)) => {
+                    self.choose(apps);
+                    if !on {
+                        self.set(Phase::Off, off_text(apps));
+                    }
+                    retry_at = Instant::now();
+                }
+                Ok(Command::Roblox) if !self.apps.roblox() => {}
                 Ok(Command::Roblox) => {
                     if !on {
                         on = true;
@@ -198,20 +230,52 @@ impl Worker {
                     continue;
                 }
             }
-            self.look_after_roblox();
-            self.look_after_discord();
+            if self.apps.roblox() {
+                self.look_after_roblox();
+            }
+            if self.apps.discord() {
+                self.look_after_discord();
+            } else {
+                self.set(Phase::On, self.roblox_text());
+            }
         }
     }
 
     fn set(&self, phase: Phase, detail: &str) {
         let running = self.engine.as_ref().map(|e| (e.method().name(), self.started));
         let (roblox, newer) = (self.roblox, lock(&self.newer).clone());
-        let new = Status { phase, detail: detail.into(), connected: self.connected, roblox, newer, running };
+        let (apps, connected) = (self.apps, self.connected);
+        let new = Status { phase, detail: detail.into(), apps, connected, roblox, newer, running };
         let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
         if *status != new {
             *status = new;
             drop(status);
             (self.changed)();
+        }
+    }
+
+    /// An app that is no longer chosen is not closed: what is open keeps
+    /// working until it is closed, but is not looked after any more.
+    fn choose(&mut self, apps: Apps) {
+        if apps == self.apps {
+            return;
+        }
+        log!("Seçim: {}", apps.name());
+        if let Err(e) = apps.save() {
+            log!("Seçim kaydedilemedi: {e}");
+        }
+        let before = std::mem::replace(&mut self.apps, apps);
+        if !apps.discord() {
+            self.connected = false;
+            self.open_discord = false;
+            self.disconnect_updates();
+        } else if let (false, Some(engine)) = (before.discord(), &self.engine) {
+            self.route_updates(engine.port());
+        }
+        if apps.roblox() != before.roblox() {
+            self.open_roblox = false;
+            self.roblox = roblox_at_rest();
+            self.watch = Watch::default();
         }
     }
 
@@ -222,13 +286,15 @@ impl Worker {
         let listener = TcpListener::bind(("127.0.0.1", DEFAULT_PORT))
             .or_else(|_| TcpListener::bind(("127.0.0.1", 0)))
             .map_err(|e| format!("Yerel port açılamadı ({e})."))?;
-        let engine = Engine::start(listener, None, true)?;
+        let engine = Engine::start(listener, self.apps.servers(), None, true)?;
         // Also for a Discord that is opened from its own icon later.
-        self.route_updates(engine.port());
+        if self.apps.discord() {
+            self.route_updates(engine.port());
+        }
         self.engine = Some(engine);
         self.started = Instant::now();
         self.restarts.clear();
-        log!("ZerionDPI açık. Yalnızca Discord ve Roblox bu bağlantıyı kullanır.");
+        log!("ZerionDPI açık. Seçim: {}. Başka hiçbir program bu bağlantıyı kullanmaz.", self.apps.name());
         self.watch = Watch::default();
         self.look_for_newer();
         Ok(())
@@ -254,12 +320,18 @@ impl Worker {
         }
     }
 
+    fn disconnect_updates(&self) {
+        if let Err(e) = discord::disconnect_updates() {
+            log!("Discord'un güncelleme ayarı geri alınamadı: {e}");
+        }
+    }
+
     fn stop(&mut self) {
         self.connected = false;
         self.open_roblox = false;
         self.roblox = roblox_at_rest();
         let Some(engine) = self.engine.take() else {
-            self.set(Phase::Off, OFF);
+            self.set(Phase::Off, off_text(self.apps));
             return;
         };
         // Left running, Discord would keep trying a connection that is gone.
@@ -269,9 +341,7 @@ impl Worker {
                 log!("{e}");
             }
         }
-        if let Err(e) = discord::disconnect_updates() {
-            log!("Discord'un güncelleme ayarı geri alınamadı: {e}");
-        }
+        self.disconnect_updates();
         // A game is not closed under its player; it can go on, but Roblox can
         // open nothing new until ZerionDPI is back.
         if roblox::is_running() {
@@ -279,7 +349,7 @@ impl Worker {
         }
         drop(engine);
         log!("ZerionDPI kapandı");
-        self.set(Phase::Off, OFF);
+        self.set(Phase::Off, off_text(self.apps));
     }
 
     fn look_after_roblox(&mut self) {
@@ -288,6 +358,21 @@ impl Worker {
         self.roblox = self.roblox_state(port);
         if self.roblox == roblox::State::Connected && before != self.roblox {
             log!("Roblox bağlandı");
+        }
+    }
+
+    /// What is happening, when Discord is not chosen.
+    fn roblox_text(&self) -> &'static str {
+        use roblox::State;
+        match self.roblox {
+            State::NotInstalled => "Roblox kurulu değil. Aşağıdan kurabilirsin.",
+            State::Closed => "Roblox'u her zamanki gibi açabilirsin.",
+            State::Downloading(_) => "Roblox indiriliyor...",
+            State::Installing => "Roblox kuruluyor...",
+            State::Opening => "Roblox açılıyor...",
+            State::Connected => "Roblox bağlı.",
+            State::Outside => "Roblox ZerionDPI dışında açık.",
+            State::Failed => "Roblox açılamadı. Günlük'e bak.",
         }
     }
 
@@ -397,7 +482,13 @@ impl Worker {
                 None => log!("Discord bu bilgisayarda bulunamadı"),
             }
         }
-        self.set(Phase::On, "Discord'u ve Roblox'u her zamanki gibi açabilirsin.");
+        self.set(
+            Phase::On,
+            match self.apps.roblox() {
+                true => "Discord'u ve Roblox'u her zamanki gibi açabilirsin.",
+                false => "Discord'u her zamanki gibi açabilirsin.",
+            },
+        );
     }
 
     /// Restarts a Discord that is running without us.
