@@ -36,14 +36,29 @@ mod tests {
 
     #[test]
     fn matches_ours_and_subdomains() {
-        for h in ["discord.com", "Gateway.Discord.GG", "cdn.discordapp.com.", "rotterdam1.discord.media", "apis.roblox.com"] {
+        for h in [
+            "discord.com",
+            "Gateway.Discord.GG",
+            "cdn.discordapp.com.",
+            "rotterdam1.discord.media",
+            "apis.roblox.com",
+        ] {
             assert!(is_ours(h), "{h}");
         }
     }
 
     #[test]
     fn ignores_everything_else() {
-        for h in ["notdiscord.com", "discord.com.evil.net", "riotgames.com", "valorant.com", "notroblox.com", "setup.rbxcdn.com", "com", ""] {
+        for h in [
+            "notdiscord.com",
+            "discord.com.evil.net",
+            "riotgames.com",
+            "valorant.com",
+            "notroblox.com",
+            "setup.rbxcdn.com",
+            "com",
+            "",
+        ] {
             assert!(!is_ours(h), "{h}");
         }
     }
