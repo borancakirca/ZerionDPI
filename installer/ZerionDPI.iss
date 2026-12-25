@@ -33,6 +33,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [CustomMessages]
 turkish.Autostart=Bilgisayar açılınca ZerionDPI başlasın
 english.Autostart=Start ZerionDPI when the computer starts
+turkish.ReadMe=BENİ OKU dosyasını aç
+english.ReadMe=Open the read-me file (Turkish)
 
 [Tasks]
 Name: "autostart"; Description: "{cm:Autostart}"
@@ -41,10 +43,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 [Files]
 Source: "..\target\release\ZerionDPI.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\ZerionDPI-cli.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "BENI OKU.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "UCUNCU TARAF LISANSLARI.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LISANS.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\ZerionDPI"; Filename: "{app}\ZerionDPI.exe"
+Name: "{autoprograms}\ZerionDPI BENİ OKU"; Filename: "{app}\BENI OKU.txt"
 Name: "{autodesktop}\ZerionDPI"; Filename: "{app}\ZerionDPI.exe"; Tasks: desktopicon
 
 [Registry]
@@ -53,6 +58,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\ZerionDPI.exe"; Description: "{cm:LaunchProgram,ZerionDPI}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\BENI OKU.txt"; Description: "{cm:ReadMe}"; Flags: shellexec nowait postinstall skipifsilent unchecked
 
 [UninstallRun]
 Filename: "{app}\ZerionDPI.exe"; Parameters: "--quit"; RunOnceId: "Quit"

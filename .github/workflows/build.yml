@@ -32,10 +32,12 @@ jobs:
           if ($env:GITHUB_REF -like 'refs/tags/*' -and $env:GITHUB_REF_NAME -ne "v$version") { throw "Tag is not v$version" }
           & $iscc /Qp "/DVersion=$version" installer\ZerionDPI.iss
           if ($LASTEXITCODE) { throw 'Inno Setup failed' }
+          Copy-Item installer\*.txt dist
+          Copy-Item LICENSE dist\LISANS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: ZerionDPI-Setup
-          path: dist/ZerionDPI-Setup.exe
+          path: dist
           if-no-files-found: error
 
   discord:
@@ -77,8 +79,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: ZerionDPI-Setup
-      - run: sha256sum ZerionDPI-Setup.exe > ZerionDPI-Setup.exe.sha256
-      - run: gh release create "$TAG" ZerionDPI-Setup.exe ZerionDPI-Setup.exe.sha256 --repo "$GITHUB_REPOSITORY" --title "ZerionDPI $TAG" --generate-notes
+      # The installer alone, and a zip of it with the documents.
+      - run: zip "ZerionDPI-$TAG.zip" ZerionDPI-Setup.exe ./*.txt && sha256sum ZerionDPI-Setup.exe "ZerionDPI-$TAG.zip" > SHA256SUMS
+        env:
+          TAG: ${{ github.ref_name }}
+      - run: gh release create "$TAG" ZerionDPI-Setup.exe "ZerionDPI-$TAG.zip" SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "ZerionDPI $TAG" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}

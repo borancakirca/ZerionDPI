@@ -1,0 +1,81 @@
+﻿ZerionDPI - BENİ OKU
+====================
+
+Türkiye'de Discord masaüstü uygulamasını açar. Sadece Discord'u etkiler.
+Sürücü kurmaz, yönetici izni istemez, DNS ve proxy ayarlarını değiştirmez.
+
+Gereken: Windows 10 veya 11 (64 bit) ve Discord masaüstü uygulaması.
+
+
+KURULUM
+-------
+1. GoodbyeDPI veya zapret kuruluysa önce onu kaldır.
+2. ZerionDPI-Setup.exe dosyasını çalıştır.
+3. "Windows bilgisayarınızı korudu" uyarısı çıkarsa "Ek bilgi", sonra
+   "Yine de çalıştır" de. Uyarı, dosya imzalı olmadığı için çıkar.
+   Dosyayı yalnızca şu adresten indir:
+   https://github.com/borancakirca/ZerionDPI/releases
+
+
+KULLANIM
+--------
+- ZerionDPI'ı aç ve büyük düğmeye bas. Discord açılır. Zaten açıksa bir kez
+  kapanıp yeniden açılır; görüşmedeysen önce görüşmeyi bitir.
+- Pencereyi kapatınca ZerionDPI saatin yanındaki simgede çalışmaya devam
+  eder. Tamamen kapatmak için simgeye sağ tıklayıp "Çıkış" de.
+- "Bilgisayar açılınca başlat" açıksa Discord'u her zamanki simgesinden
+  açman yeterli.
+- Düğmeye tekrar basınca ZerionDPI ile birlikte Discord da kapanır.
+
+
+SORUN ÇIKARSA
+-------------
+- ZerionDPI'ı kapatıp aç.
+- Discord hâlâ açılmıyorsa Başlat menüsünden Komut İstemi'ni aç ve bunu
+  çalıştır:
+
+  "%LOCALAPPDATA%\Programs\ZerionDPI\ZerionDPI-cli.exe" check
+
+  "Hiçbir yöntem çalışmadı" yazıyorsa yöntem senin internet sağlayıcında
+  tutmuyor demektir.
+- Sorunu bildirirken bu komutun çıktısını ve şu dosyayı ekle:
+  %LOCALAPPDATA%\ZerionDPI\islemler.log
+  Bu dosya ZerionDPI her açıldığında baştan başlar, önce kopyasını al.
+  Bildirim adresi: https://github.com/borancakirca/ZerionDPI/issues
+
+
+BİLİNEN SINIRLAR
+----------------
+- Ses doğrudan Discord'a gider, ZerionDPI'dan geçmez. İnternet sağlayıcın
+  sesi de engelliyorsa bu sürüm onu açmaz.
+- Tarayıcıdaki discord.com'u açmaz.
+- Türk Telekom'da denendi. Diğer sağlayıcılarda henüz denenmedi.
+
+
+BİLGİSAYARDA NEYİ DEĞİŞTİRİR?
+-----------------------------
+- Discord'un ayar dosyasına (%APPDATA%\discord\settings.json) tek satır
+  ekler: NEW_UPDATE_ENDPOINT. ZerionDPI kapanınca satırı siler.
+- "Bilgisayar açılınca başlat" açıksa kullanıcına ait bir başlangıç kaydı
+  ekler. Seçeneği kapatınca kayıt silinir.
+
+
+GİZLİLİK
+--------
+- Mesajlarını, şifreni ve diğer şifreli Discord trafiğini okuyamaz.
+- Hesap istemez, kullanım verisi toplamaz ve göndermez.
+- Discord adreslerini bulmak için şifreli DNS sunucularına sorar.
+- İşlem kaydı yalnızca senin bilgisayarında durur.
+
+
+KALDIRMA
+--------
+Ayarlar > Uygulamalar > ZerionDPI > Kaldır. Discord'un ayarı ve başlangıç
+kaydı da temizlenir.
+
+
+LİSANS
+------
+Ücretsiz ve açık kaynaklıdır (MIT). Koşullar LISANS.txt dosyasında,
+kullanılan kütüphanelerin lisansları UCUNCU TARAF LISANSLARI.txt dosyasında.
+Discord ile bağlantısı yoktur.

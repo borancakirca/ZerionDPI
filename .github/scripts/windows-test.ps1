@@ -75,6 +75,7 @@ $before = Computer-State
 # --- Install and start the way Windows does at sign-in
 $setup = Start-Process dist\ZerionDPI-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/TASKS=autostart' -Wait -PassThru
 Check 'Kurulum bitti' ($setup.ExitCode -eq 0 -and (Test-Path "$app\ZerionDPI.exe") -and (Test-Path "$app\ZerionDPI-cli.exe"))
+Check 'Belgeler kuruldu' (@('BENI OKU.txt', 'LISANS.txt', 'UCUNCU TARAF LISANSLARI.txt' | Where-Object { Test-Path "$app\$_" }).Count -eq 3)
 $command = (Get-ItemProperty $run).ZerionDPI
 Check 'Bilgisayar acilinca baslama kaydi' ($command -eq "`"$app\ZerionDPI.exe`" --autostart")
 Start-Process "$app\ZerionDPI.exe" -ArgumentList '--autostart'
