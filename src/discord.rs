@@ -4,14 +4,20 @@ use std::path::{Path, PathBuf};
 
 const EDITIONS: [&str; 3] = ["Discord", "DiscordPTB", "DiscordCanary"];
 
+/// Switches that a restarted Discord must get again: opened straight to the
+/// tray, as at sign-in, and the first start after installation. Without the
+/// second one a new Discord never registers itself and stays on "checking for
+/// updates" for good.
+const KEPT: [&str; 2] = ["--start-minimized", "--squirrel-firstrun"];
+
 /// A running Discord.
 pub struct Discord {
     pub edition: &'static str,
     pub exe: PathBuf,
     /// Started by us, so its connections go through ZerionDPI.
     pub connected: bool,
-    /// Was opened straight to the tray, as Discord does at sign-in.
-    pub minimized: bool,
+    /// Which of `KEPT` it was started with.
+    pub switches: Vec<&'static str>,
 }
 
 /// The newest exe of the first installed edition under `%LOCALAPPDATA%`.
@@ -47,15 +53,17 @@ fn proxy_switch(port: u16) -> String {
     format!("--proxy-server=https=127.0.0.1:{port}")
 }
 
-/// Reads (connected, minimized) from a Discord command line. `None` for the
-/// helper processes that belong to a main one.
-fn classify(command_line: &str, port: u16) -> Option<(bool, bool)> {
-    if command_line.contains("--type=") {
+/// Reads (connected, kept switches) from a Discord command line. `None` for
+/// the helper processes that belong to a main one, and for the short steps of
+/// the installer (`--squirrel-install` and others), which must not be cut off.
+fn classify(command_line: &str, port: u16) -> Option<(bool, Vec<&'static str>)> {
+    let has = |switch: &str| command_line.split_whitespace().any(|a| a.trim_matches('"') == switch);
+    let switches: Vec<_> = KEPT.into_iter().filter(|s| has(s)).collect();
+    let installing = command_line.contains("--squirrel-") && !has("--squirrel-firstrun");
+    if command_line.contains("--type=") || installing {
         return None;
     }
-    let switch = proxy_switch(port);
-    let connected = command_line.split_whitespace().any(|a| a.trim_matches('"') == switch);
-    Some((connected, command_line.contains("--start-minimized")))
+    Some((has(&proxy_switch(port)), switches))
 }
 
 #[cfg(windows)]
@@ -169,9 +177,9 @@ mod windows {
             .into_iter()
             .filter_map(|(pid, edition)| {
                 let process = Process::open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
-                let (connected, minimized) = classify(&process.command_line()?, port)?;
+                let (connected, switches) = classify(&process.command_line()?, port)?;
                 let exe = app_exe(process.exe()?);
-                Some(Discord { edition, exe, connected, minimized })
+                Some(Discord { edition, exe, connected, switches })
             })
             .collect()
     }
@@ -216,13 +224,10 @@ mod windows {
 
     /// The switch is given to this one process, not to Windows, and programs
     /// that Discord opens do not inherit it.
-    pub fn start(exe: &Path, port: u16, minimized: bool) -> io::Result<()> {
-        let mut command = Command::new(exe);
-        command.arg(proxy_switch(port));
-        if minimized {
-            command.arg("--start-minimized");
-        }
-        command
+    pub fn start(exe: &Path, port: u16, switches: &[&str]) -> io::Result<()> {
+        Command::new(exe)
+            .arg(proxy_switch(port))
+            .args(switches)
             .creation_flags(DETACHED_PROCESS)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -258,10 +263,21 @@ mod tests {
     #[test]
     fn tells_our_discord_from_others() {
         let c = |s| classify(s, 18650);
-        assert_eq!(c(r#""C:\x\Discord.exe" --proxy-server=https=127.0.0.1:18650"#), Some((true, false)));
-        assert_eq!(c(r#""C:\x\Discord.exe" --start-minimized"#), Some((false, true)));
+        assert_eq!(c(r#""C:\x\Discord.exe" --proxy-server=https=127.0.0.1:18650"#), Some((true, vec![])));
+        assert_eq!(c(r#""C:\x\Discord.exe" --start-minimized"#), Some((false, vec!["--start-minimized"])));
         // Another tool's proxy, or our own from an earlier port.
-        assert_eq!(c(r#"Discord.exe --proxy-server=https=127.0.0.1:1865"#), Some((false, false)));
+        assert_eq!(c(r#"Discord.exe --proxy-server=https=127.0.0.1:1865"#), Some((false, vec![])));
         assert_eq!(c(r#"Discord.exe --type=renderer --proxy-server=https=127.0.0.1:18650"#), None);
+    }
+
+    #[test]
+    fn lets_the_installer_finish_and_keeps_the_first_run() {
+        let c = |s| classify(s, 18650);
+        assert_eq!(c(r#""C:\x\Discord.exe" --squirrel-install 1.0.9275"#), None);
+        assert_eq!(c(r#""C:\x\Discord.exe" --squirrel-updated 1.0.9275"#), None);
+        assert_eq!(
+            c(r#""C:\x\Discord.exe" --squirrel-firstrun"#),
+            Some((false, vec!["--squirrel-firstrun"]))
+        );
     }
 }

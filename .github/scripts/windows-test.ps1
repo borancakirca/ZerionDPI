@@ -52,8 +52,10 @@ function Computer-State {
 
 # --- Discord, then the block
 Invoke-WebRequest 'https://discord.com/api/downloads/distributions/app/installers/latest?channel=stable&platform=win&arch=x64' -OutFile "$env:TEMP\DiscordSetup.exe"
+# Not with -s: a silent installation never makes Discord's first start, and
+# without that no later start gets past "checking for updates".
 function Install-Discord {
-  Start-Process "$env:TEMP\DiscordSetup.exe" -ArgumentList '-s'
+  Start-Process "$env:TEMP\DiscordSetup.exe"
   Check 'Discord kuruldu' (Until 90 { Test-Path "$env:LOCALAPPDATA\Discord\app-*\Discord.exe" })
 }
 if (-not $Fresh) {
@@ -121,4 +123,12 @@ Check 'Kaldirinca bilgisayar ayarlari ayni' (-not (Compare-Object $before $after
 Compare-Object $before $during | Format-List | Out-String
 Compare-Object $before $after | Format-List | Out-String
 
+if ($failed) {
+  # The uploaded files need a sign-in; this is readable in the job itself.
+  '=== islemler.log'; Get-Content "$out\islemler-1.log" -Encoding utf8 -EA 0
+  '=== guncelleyici'
+  Get-ChildItem "$env:APPDATA\discord\logs" -Filter 'Discord_updater*' -EA 0 | Get-Content |
+    Where-Object { $_ -notmatch 'updater_client::db' } | Select-Object -Last 60 |
+    ForEach-Object { $_.Substring(0, [Math]::Min(500, $_.Length)) }
+}
 if ($failed) { throw "Basarisiz: $($failed -join ', ')" }

@@ -204,7 +204,7 @@ impl Worker {
                 Some(exe) => {
                     log!("Discord açılıyor");
                     self.route_updates(port);
-                    if let Err(e) = discord::start(&exe, port, false) {
+                    if let Err(e) = discord::start(&exe, port, &[]) {
                         log!("Discord açılamadı: {e}");
                         return self.set(Phase::On, "Discord açılamadı, kendi simgesinden aç.");
                     }
@@ -230,7 +230,7 @@ impl Worker {
         self.set(Phase::On, "Discord bağlanıyor...");
         let done = discord::stop(app.edition).and_then(|()| {
             self.route_updates(port);
-            discord::start(&app.exe, port, app.minimized)
+            discord::start(&app.exe, port, &app.switches)
         });
         if let Err(e) = done {
             log!("Discord yeniden başlatılamadı: {e}");

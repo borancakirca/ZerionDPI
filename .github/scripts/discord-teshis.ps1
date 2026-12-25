@@ -27,17 +27,29 @@ function Watch($seconds) {
 function Stop-Discord { Get-Process Discord, Update, DiscordSetup, updater_bootstrap -EA 0 | Stop-Process -Force; Start-Sleep 2 }
 
 Invoke-WebRequest 'https://discord.com/api/downloads/distributions/app/installers/latest?channel=stable&platform=win&arch=x64' -OutFile "$env:TEMP\DiscordSetup.exe"
-Say "kurulum basliyor ($Mode)"
-if ($Mode -eq 'normal') { Start-Process "$env:TEMP\DiscordSetup.exe" } else { Start-Process "$env:TEMP\DiscordSetup.exe" -ArgumentList '-s' }
-Watch 150
-
-if ($Mode -in 'update-exe', 'launcher') {
-  Say 'kapatilip yeniden aciliyor'
-  Stop-Discord
-  Remove-Item "$logs\*.log" -EA 0
-  if ($Mode -eq 'launcher') { Start-Process "$root\Discord.exe" } else { Start-Process "$root\Update.exe" -ArgumentList '--processStart', 'Discord.exe' }
-  Watch 120
+function Open($switches) {
+  $exe = Get-ChildItem "$root\app-*\Discord.exe" | Select-Object -Last 1
+  Say "aciliyor: $switches"
+  if ($switches) { Start-Process $exe.FullName -ArgumentList $switches } else { Start-Process $exe.FullName }
 }
+Say "kurulum basliyor ($Mode)"
+if ($Mode -match '^silent') {
+  Start-Process "$env:TEMP\DiscordSetup.exe" -ArgumentList '-s' -Wait
+  Start-Sleep 3
+  if ($Mode -eq 'silent-repair') { Open; Watch 20; Stop-Discord }
+  Open '--squirrel-firstrun'
+} else {
+  # Interrupts the first start, as ZerionDPI does to route it.
+  Start-Process "$env:TEMP\DiscordSetup.exe"
+  $until = (Get-Date).AddSeconds(90)
+  while ((Get-Date) -lt $until -and -not ((Procs) -match 'squirrel-firstrun')) { Start-Sleep -Milliseconds 200 }
+  if ($Mode -match 'late') { Start-Sleep 4 }
+  Say 'ilk acilis kesiliyor'
+  Get-Process Discord -EA 0 | Stop-Process -Force
+  Start-Sleep 1
+  if ($Mode -match 'keep') { Open '--squirrel-firstrun' } else { Open }
+}
+Watch 90
 
 '=== klasorler'
 Get-ChildItem $root, "$root\app-*", "$root\app-*\modules" -EA 0 | ForEach-Object { "$($_.LastWriteTime.ToString('HH:mm:ss')) $($_.Length) $($_.FullName)" }
@@ -50,10 +62,4 @@ Get-ChildItem $logs -Filter 'Discord_updater*' -EA 0 | ForEach-Object {
 }
 '=== SquirrelSetup.log'
 Get-Content "$root\SquirrelSetup.log" -Tail 60 -EA 0 | ForEach-Object { Cut $_ 300 }
-if ($Mode -eq 'normal') {
-  '=== Discord bu hatada ne yapiyor'
-  $asar = Get-ChildItem "$root\app-*\resources\app.asar" | Select-Object -Last 1
-  $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($asar.FullName))
-  [regex]::Matches($text, '[^\r\n]{0,500}(INCONSISTENT_INSTALLER_STATE_ERROR|InconsistentInstallerState)[^\r\n]{0,900}') | Select-Object -First 6 | ForEach-Object { $_.Value; '' }
-}
 exit 0
