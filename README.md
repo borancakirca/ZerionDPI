@@ -6,7 +6,7 @@ Türkiye'de Discord masaüstü uygulamasını açan, **sadece Discord'a dokunan*
 
 **[ZerionDPI-Setup.exe indir](https://github.com/borancakirca/ZerionDPI/releases)**
 
-> **Durum: ilk sürüm.** Bypass yöntemi Türk Telekom hattında gerçek engele karşı denendi. Windows uygulaması, DNS engeli taklit edilen bir makinede gerçek Discord ile giriş ekranına kadar otomatik test ediliyor. Sesli sohbet ve diğer servis sağlayıcılar henüz denenmedi.
+> **Durum: ilk sürüm.** Windows'ta, Türk Telekom hattında gerçek engele karşı denendi: Discord açıldı, mesajlar ve resimler geldi, ses kanalına bağlandı. Her değişiklikte, DNS engeli taklit edilen bir makinede gerçek Discord'un açılıp sohbet sunucusuna bağlandığı otomatik test ediliyor. Diğer servis sağlayıcılar ve Valorant açıkken kullanım henüz denenmedi.
 
 ## Oyunlara neden etki etmez?
 
