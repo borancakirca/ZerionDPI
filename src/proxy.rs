@@ -1,6 +1,6 @@
 //! The local HTTPS (CONNECT) proxy that only Discord is told about.
 
-use crate::hosts::is_discord;
+use crate::hosts::is_ours;
 use crate::tls::{self, Strategy};
 use crate::{log, net, updates};
 use std::collections::HashMap;
@@ -78,7 +78,7 @@ impl Proxy {
             return updates::handle(client, &request, |host| self.open_tls(host));
         };
 
-        if !is_discord(&host) {
+        if !is_ours(&host) {
             // Embeds, fonts and so on: passed through untouched.
             let addrs: io::Result<Vec<_>> = (host.as_str(), port).to_socket_addrs().map(Iterator::collect);
             let server = match addrs.and_then(|a| net::connect(&a)) {
@@ -86,7 +86,7 @@ impl Proxy {
                 Err(e) => return refuse(&mut client, e),
             };
             client.write_all(ESTABLISHED)?;
-            self.log(format_args!("{host} bağlandı (Discord adresi değil, dokunulmadı)"));
+            self.log(format_args!("{host} bağlandı (engelli değil, dokunulmadı)"));
             return relay(client, server);
         }
 

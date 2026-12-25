@@ -18,29 +18,33 @@ const DISCORD_DOMAINS: &[&str] = &[
     "dis.gd",
 ];
 
-/// True for a Discord domain or any subdomain of one.
-pub fn is_discord(host: &str) -> bool {
+/// Games themselves run over UDP and `rbxcdn.com` is not blocked.
+const ROBLOX_DOMAINS: &[&str] = &["roblox.com", "ro.blox.com"];
+
+/// True for a domain that we open, or any subdomain of one.
+pub fn is_ours(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     DISCORD_DOMAINS
         .iter()
+        .chain(ROBLOX_DOMAINS)
         .any(|d| host.strip_suffix(d).is_some_and(|rest| rest.is_empty() || rest.ends_with('.')))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_discord;
+    use super::is_ours;
 
     #[test]
-    fn matches_discord_and_subdomains() {
-        for h in ["discord.com", "Gateway.Discord.GG", "cdn.discordapp.com.", "rotterdam1.discord.media"] {
-            assert!(is_discord(h), "{h}");
+    fn matches_ours_and_subdomains() {
+        for h in ["discord.com", "Gateway.Discord.GG", "cdn.discordapp.com.", "rotterdam1.discord.media", "apis.roblox.com"] {
+            assert!(is_ours(h), "{h}");
         }
     }
 
     #[test]
     fn ignores_everything_else() {
-        for h in ["notdiscord.com", "discord.com.evil.net", "riotgames.com", "valorant.com", "com", ""] {
-            assert!(!is_discord(h), "{h}");
+        for h in ["notdiscord.com", "discord.com.evil.net", "riotgames.com", "valorant.com", "notroblox.com", "setup.rbxcdn.com", "com", ""] {
+            assert!(!is_ours(h), "{h}");
         }
     }
 }
