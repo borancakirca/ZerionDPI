@@ -55,12 +55,11 @@ fn app_exe(exe: PathBuf) -> PathBuf {
 /// was cut off or had no `FIRST_RUN`, is made up for: Discord creates its
 /// `modules` folder at the end of it.
 fn arguments(exe: &Path, port: u16, switches: &[&'static str]) -> Vec<String> {
-    let mut all = vec![proxy_switch(port)];
-    all.extend(switches.iter().map(|s| s.to_string()));
-    if !switches.contains(&FIRST_RUN) && !exe.with_file_name("modules").is_dir() {
-        all.push(FIRST_RUN.to_owned());
-    }
-    all
+    let first = switches.contains(&FIRST_RUN) || !exe.with_file_name("modules").is_dir();
+    // Discord looks for this one only in the first place.
+    let first = first.then(|| FIRST_RUN.to_owned());
+    let others = switches.iter().filter(|s| **s != FIRST_RUN).map(|s| s.to_string());
+    first.into_iter().chain([proxy_switch(port)]).chain(others).collect()
 }
 
 fn proxy_switch(port: u16) -> String {
@@ -171,8 +170,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("zeriondpi-first-{}", std::process::id()));
         let exe = root.join("Discord.exe");
         let proxy = "--proxy-server=https=127.0.0.1:1";
-        assert_eq!(arguments(&exe, 1, &[]), [proxy, FIRST_RUN]);
-        assert_eq!(arguments(&exe, 1, &[FIRST_RUN]), [proxy, FIRST_RUN]);
+        assert_eq!(arguments(&exe, 1, &["--start-minimized"]), [FIRST_RUN, proxy, "--start-minimized"]);
+        assert_eq!(arguments(&exe, 1, &[FIRST_RUN]), [FIRST_RUN, proxy]);
         std::fs::create_dir_all(root.join("modules")).unwrap();
         let healthy = arguments(&exe, 1, &["--start-minimized"]);
         std::fs::remove_dir_all(&root).unwrap();

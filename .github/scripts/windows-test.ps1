@@ -86,7 +86,8 @@ Check 'Motor acildi' (Until 30 { (Test-Path $log) -and (Select-String 'ZerionDPI
 Check 'Acilista Discord kendiliginden acilmadi' (-not (Discord-Main))
 
 # --- Discord opened from its own icon
-if ($Fresh) { Install-Discord } else { Start-Process "$env:LOCALAPPDATA\Discord\Update.exe" -ArgumentList '--processStart', 'Discord.exe' }
+if ($Fresh) { Install-Discord }
+if (-not $Fresh -or $Silent) { Start-Process "$env:LOCALAPPDATA\Discord\Update.exe" -ArgumentList '--processStart', 'Discord.exe' }
 Check 'Discord ZerionDPI ile baglandi' (Until 60 { (Discord-Main).CommandLine -match '--proxy-server=https=127.0.0.1:' })
 Check 'Guncelleyici engeli asti' (Until 90 { (Discord-Status) -match 'launching' })
 Check 'Discord sohbet sunucusuna ulasti' (Until 60 { Select-String 'gateway\S*.discord.gg bağlandı' $log -Encoding utf8 })
