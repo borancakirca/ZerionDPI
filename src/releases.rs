@@ -59,7 +59,7 @@ pub use self::windows::{clean_up, install};
 mod windows {
     use super::*;
     use std::path::PathBuf;
-    use std::process::Command;
+    use std::process::{Child, Command};
     use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
 
     const MAX_INSTALLER: usize = 64 * 1024 * 1024;
@@ -75,7 +75,7 @@ mod windows {
 
     /// Downloads the installer and starts it. It closes this program, and
     /// `resume` tells it how to start the new one: `open`, `on` or `off`.
-    pub fn install(release: &Release, resume: &str, progress: &mut dyn FnMut(u8)) -> io::Result<()> {
+    pub fn install(release: &Release, resume: &str, progress: &mut dyn FnMut(u8)) -> io::Result<Child> {
         let file = installer();
         let bytes = fetch(release, progress)?;
         std::fs::create_dir_all(file.with_file_name(""))?;
@@ -86,7 +86,6 @@ mod windows {
             .args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/MERGETASKS=!autostart"])
             .arg(format!("/UPDATE={resume}"))
             .spawn()
-            .map(drop)
     }
 
     fn fetch(release: &Release, progress: &mut dyn FnMut(u8)) -> io::Result<Vec<u8>> {

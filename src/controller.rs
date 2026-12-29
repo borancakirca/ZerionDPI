@@ -351,20 +351,21 @@ impl Worker {
                     let _ = own.send(Command::Refresh);
                 }
             });
-            *lock(&update) = match result {
-                Ok(()) => {
-                    say!(
-                        "Kurulum açıldı, ZerionDPI yeniden başlayacak",
-                        "Installing, ZerionDPI will restart"
-                    );
-                    Update::Installing
-                }
-                Err(e) => {
-                    say!("Güncelleme olmadı: {e}", "The update failed: {e}");
-                    Update::Failed
-                }
+            let show = |state| {
+                *lock(&update) = state;
+                let _ = own.send(Command::Refresh);
             };
-            let _ = own.send(Command::Refresh);
+            let ended = result.and_then(|mut installer| {
+                say!("Kurulum açıldı, ZerionDPI yeniden başlayacak", "Installing, ZerionDPI will restart");
+                show(Update::Installing);
+                installer.wait()
+            });
+            // An installer that does its work closes this program first.
+            match ended {
+                Ok(_) => say!("Güncelleme tamamlanmadı", "The update was not completed"),
+                Err(e) => say!("Güncelleme olmadı: {e}", "The update failed: {e}"),
+            }
+            show(Update::Failed);
         });
     }
 
