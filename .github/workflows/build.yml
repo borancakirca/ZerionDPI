@@ -20,6 +20,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      # The update button: downloads a published installer and checks its hash.
+      - run: cargo test --locked --lib -- --ignored
       - run: cargo build --locked --release
       # Discord is not blocked here; this checks that the split handshakes
       # really work with the Windows TLS and socket stack.
@@ -77,8 +79,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: ZerionDPI-Setup
-      # One file: the installer also places the read-me and the licenses.
-      - run: gh release create "$TAG" ZerionDPI-Setup.exe --repo "$GITHUB_REPOSITORY" --title "ZerionDPI $TAG" --generate-notes
+      # One file for people: the installer also places the read-me and the
+      # licenses. surum.txt is for the update button of older versions.
+      - run: |
+          echo "${TAG#v} $(sha256sum ZerionDPI-Setup.exe | cut -d' ' -f1)" > surum.txt
+          gh release create "$TAG" ZerionDPI-Setup.exe surum.txt --repo "$GITHUB_REPOSITORY" --title "ZerionDPI $TAG" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}

@@ -6,8 +6,8 @@
 //! it asks for. Packages carry checksums in a list that we receive over a
 //! certificate-checked connection.
 
-use crate::log;
 use crate::net::SplitStream;
+use crate::say;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::sync::Mutex;
@@ -63,11 +63,16 @@ pub fn handle(
     let mut server = match open(&target.host) {
         Ok(s) => s,
         Err(e) => {
-            log!("Güncelleme sunucusuna ulaşılamadı: {} ({e})", target.host);
+            let host = &target.host;
+            say!(
+                "Güncelleme sunucusuna ulaşılamadı: {host} ({e})",
+                "Update server not reached: {host} ({e})"
+            );
             return reply(&mut client, "502 Bad Gateway");
         }
     };
-    log!("Discord güncellemesi: {}{}", target.host, target.path.split('?').next().unwrap_or(""));
+    let (host, path) = (&target.host, target.path.split('?').next().unwrap_or(""));
+    say!("Discord güncellemesi: {host}{path}", "Discord update: {host}{path}");
     server.get_ref().set_timeout(TIMEOUT)?;
     server.write_all(target.head.as_bytes())?;
     io::copy(&mut (&client).take(target.body_len), &mut server)?;

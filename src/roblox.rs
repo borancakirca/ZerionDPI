@@ -183,7 +183,8 @@ mod windows {
     /// Downloads Roblox's own installer and opens it. It starts the game when
     /// it is done, which then uses ZerionDPI too.
     pub fn install(port: u16, progress: &mut dyn FnMut(u8)) -> io::Result<()> {
-        let mut download = Download { port, allowed: is_download_host, max_size: MAX_INSTALLER, progress };
+        let mut download =
+            Download { port: Some(port), allowed: is_download_host, max_size: MAX_INSTALLER, progress };
         let bytes = download.get(INSTALLER_URL)?;
         let file = installer();
         std::fs::create_dir_all(file.with_file_name(""))?;

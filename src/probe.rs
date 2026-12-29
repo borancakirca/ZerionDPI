@@ -2,8 +2,9 @@
 //! certificate-checked HTTPS requests to Discord and Roblox.
 
 use crate::dns::Resolver;
-use crate::net;
+use crate::lang::tr;
 use crate::tls::Strategy;
+use crate::{net, text};
 use std::io::{self, Read, Write};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -71,18 +72,22 @@ pub fn describe(reports: &[Report]) -> String {
         out += &format!("{}\n", r.strategy.name());
         for (host, result) in r.hosts.iter().zip(&r.results) {
             out += &match result {
-                Ok(t) => format!("  {host:<22} açık   {} ms\n", t.as_millis()),
-                Err(e) => format!("  {host:<22} KAPALI ({e})\n"),
+                Ok(t) => format!("  {host:<22} {}   {} ms\n", tr("açık", "open"), t.as_millis()),
+                Err(e) => format!("  {host:<22} {} ({e})\n", tr("KAPALI", "CLOSED")),
             };
         }
     }
     out += "\n";
     if reports.first().is_some_and(|r| r.passed() == r.hosts.len()) {
-        out += "Bu bağlantıda isim engeli görünmüyor.\n";
+        out +=
+            tr("Bu bağlantıda isim engeli görünmüyor.\n", "This connection does not seem to be blocked.\n");
     }
     out += &match best(reports.get(1..).unwrap_or_default()) {
-        Some(b) => format!("Seçilecek yöntem: {} ({}/{})", b.strategy.name(), b.passed(), b.hosts.len()),
-        None => "Hiçbir yöntem çalışmadı.".into(),
+        Some(b) => {
+            let (name, passed, total) = (b.strategy.name(), b.passed(), b.hosts.len());
+            text!("Seçilecek yöntem: {name} ({passed}/{total})", "Method to use: {name} ({passed}/{total})")
+        }
+        None => tr("Hiçbir yöntem çalışmadı.", "No method worked.").into(),
     };
     out
 }

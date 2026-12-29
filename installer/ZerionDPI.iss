@@ -58,6 +58,10 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\ZerionDPI.exe"; Description: "{cm:LaunchProgram,ZerionDPI}"; Flags: nowait postinstall skipifsilent
+; After an update from the panel, which gives /UPDATE=open, on or off.
+Filename: "{app}\ZerionDPI.exe"; Parameters: "--resume"; Flags: nowait; Check: UpdatedWhile('open')
+Filename: "{app}\ZerionDPI.exe"; Parameters: "--autostart"; Flags: nowait; Check: UpdatedWhile('on')
+Filename: "{app}\ZerionDPI.exe"; Flags: nowait; Check: UpdatedWhile('off')
 Filename: "{app}\BENI OKU.txt"; Description: "{cm:ReadMe}"; Flags: shellexec nowait postinstall skipifsilent unchecked
 
 [UninstallRun]
@@ -75,6 +79,11 @@ begin
   if FileExists(ExpandConstant('{app}\ZerionDPI.exe')) then
     Exec(ExpandConstant('{app}\ZerionDPI.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Result := '';
+end;
+
+function UpdatedWhile(State: String): Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|}') = State;
 end;
 
 procedure CurUninstallStepChanged(Step: TUninstallStep);

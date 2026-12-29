@@ -1,6 +1,6 @@
 [package]
 name = "zeriondpi"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "DPI bypass for Discord and Roblox only, on Windows. No driver, no admin rights, no system-wide changes."
 license = "MIT"
@@ -29,6 +29,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_GdiPlus",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_Security_Cryptography",
     "Win32_Security_Cryptography_Catalog",

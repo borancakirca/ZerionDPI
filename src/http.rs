@@ -1,9 +1,10 @@
-//! Small HTTPS downloads for ZerionDPI itself. They go through our own proxy,
-//! so that blocked addresses open in the same way as for Discord and Roblox.
+//! HTTPS downloads for ZerionDPI itself. Blocked addresses are asked through our
+//! own proxy, so that they open in the same way as for Discord and Roblox.
 
+use crate::net;
 use crate::updates::{header, unchunk};
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, TcpStream};
+use std::net::{Ipv4Addr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -11,7 +12,8 @@ const MAX_HEAD: usize = 32 * 1024;
 const MAX_REDIRECTS: usize = 5;
 
 pub struct Download<'a> {
-    pub port: u16,
+    /// Our own proxy; `None` connects directly.
+    pub port: Option<u16>,
     /// Whether a host may be asked; also checked after every redirect.
     pub allowed: fn(&str) -> bool,
     pub max_size: usize,
@@ -46,12 +48,17 @@ impl Download<'_> {
     }
 
     fn request(&mut self, host: &str, path: &str) -> io::Result<Answer> {
-        let mut tcp = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port))?;
+        let mut tcp = match self.port {
+            Some(port) => TcpStream::connect((Ipv4Addr::LOCALHOST, port))?,
+            None => net::connect(&(host, 443).to_socket_addrs()?.collect::<Vec<_>>())?,
+        };
         tcp.set_read_timeout(Some(TIMEOUT))?;
         tcp.set_write_timeout(Some(TIMEOUT))?;
-        write!(tcp, "CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n")?;
-        if status(&read_head(&mut tcp)?) != Some(200) {
-            return Err(io::Error::other(format!("{host} adresine ulaşılamadı")));
+        if self.port.is_some() {
+            write!(tcp, "CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n")?;
+            if status(&read_head(&mut tcp)?) != Some(200) {
+                return Err(io::Error::other(format!("{host} adresine ulaşılamadı")));
+            }
         }
         let tls = native_tls::TlsConnector::new().map_err(io::Error::other)?;
         let mut tls = tls.connect(host, tcp).map_err(|e| io::Error::other(e.to_string()))?;

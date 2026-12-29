@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
-use std::sync::Mutex;
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const SERVERS: &[(&str, Ipv4Addr)] = &[
@@ -15,33 +15,94 @@ const SERVERS: &[(&str, Ipv4Addr)] = &[
 ];
 const TIMEOUT: Duration = Duration::from_secs(3);
 
-#[derive(Default)]
-pub struct Resolver {
-    cache: Mutex<HashMap<String, (Vec<Ipv4Addr>, Instant)>>,
+/// The next server is asked too when one takes longer than this.
+const PATIENCE: Duration = Duration::from_millis(400);
+/// An answer may be used this long after it ran out, while a new one is on
+/// its way. Nobody waits for a lookup then.
+const GRACE: Duration = Duration::from_secs(3600);
+
+type Answer = (Vec<Ipv4Addr>, u32);
+
+#[derive(Clone, Default)]
+pub struct Resolver(Arc<Mutex<HashMap<String, Entry>>>);
+
+#[derive(Clone)]
+struct Entry {
+    ips: Vec<Ipv4Addr>,
+    expires: Instant,
+    refreshing: bool,
 }
 
 impl Resolver {
     pub fn resolve(&self, host: &str) -> io::Result<Vec<Ipv4Addr>> {
+        self.resolve_with(host, ask)
+    }
+
+    fn resolve_with(&self, host: &str, ask: fn(&str) -> io::Result<Answer>) -> io::Result<Vec<Ipv4Addr>> {
         let host = host.trim_end_matches('.').to_ascii_lowercase();
-        let cached = self.cache.lock().unwrap().get(&host).cloned();
-        if let Some((ips, expires)) = &cached {
-            if Instant::now() < *expires {
-                return Ok(ips.clone());
+        let now = Instant::now();
+        let mut old = None;
+        if let Some(entry) = self.lock().get_mut(&host) {
+            if now < entry.expires {
+                return Ok(entry.ips.clone());
             }
-        }
-        let mut last = io::Error::other("no DNS server");
-        for (name, ip) in SERVERS {
-            match query(name, *ip, &host) {
-                Ok((ips, ttl)) => {
-                    let expires = Instant::now() + Duration::from_secs(ttl.clamp(60, 3600).into());
-                    self.cache.lock().unwrap().insert(host, (ips.clone(), expires));
-                    return Ok(ips);
+            if now < entry.expires + GRACE {
+                if !std::mem::replace(&mut entry.refreshing, true) {
+                    let (own, host) = (self.clone(), host.clone());
+                    std::thread::spawn(move || {
+                        if own.look_up(&host, ask).is_err() {
+                            if let Some(entry) = own.lock().get_mut(&host) {
+                                entry.refreshing = false;
+                            }
+                        }
+                    });
                 }
-                Err(e) => last = e,
+                return Ok(entry.ips.clone());
             }
+            old = Some(entry.ips.clone());
         }
         // An old address beats no address when DNS is briefly unreachable.
-        cached.map(|(ips, _)| ips).ok_or(last)
+        self.look_up(&host, ask).or_else(|e| old.ok_or(e))
+    }
+
+    fn look_up(&self, host: &str, ask: fn(&str) -> io::Result<Answer>) -> io::Result<Vec<Ipv4Addr>> {
+        let (ips, ttl) = ask(host)?;
+        let expires = Instant::now() + Duration::from_secs(ttl.clamp(60, 3600).into());
+        self.lock().insert(host.to_owned(), Entry { ips: ips.clone(), expires, refreshing: false });
+        Ok(ips)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Entry>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// The first good answer. A slow or blocked server does not hold up the rest.
+fn ask(host: &str) -> io::Result<Answer> {
+    let (tx, answers) = mpsc::channel();
+    let mut last = io::Error::other("no DNS server");
+    let mut waiting = 0;
+    let mut servers = SERVERS.iter();
+    loop {
+        let next = servers.next();
+        if let Some(&(name, ip)) = next {
+            let (tx, host) = (tx.clone(), host.to_owned());
+            std::thread::spawn(move || drop(tx.send(query(name, ip, &host))));
+            waiting += 1;
+        }
+        let patience = if next.is_some() { PATIENCE } else { TIMEOUT * 4 };
+        match answers.recv_timeout(patience) {
+            Ok(Ok(answer)) => return Ok(answer),
+            Ok(Err(e)) => {
+                last = e;
+                waiting -= 1;
+            }
+            Err(_) if next.is_some() => {}
+            Err(_) => return Err(last),
+        }
+        if waiting == 0 && servers.len() == 0 {
+            return Err(last);
+        }
     }
 }
 
@@ -147,6 +208,7 @@ fn skip_name(msg: &[u8], mut pos: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn answer(records: &[(u16, &[u8])]) -> Vec<u8> {
         let mut m = encode("discord.com").unwrap();
@@ -177,6 +239,29 @@ mod tests {
         assert_eq!(decode(&answer(&[(1, &[127, 0, 0, 1])])), None);
         assert!(encode("a..b").is_none());
         assert!(encode(&"x".repeat(64)).is_none());
+    }
+
+    #[test]
+    fn answers_from_memory_while_it_looks_again() {
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        fn slow(_: &str) -> io::Result<Answer> {
+            let n = ASKED.fetch_add(1, Ordering::SeqCst) as u8;
+            std::thread::sleep(Duration::from_millis(if n == 0 { 0 } else { 200 }));
+            Ok((vec![Ipv4Addr::new(9, 9, 9, n)], 60))
+        }
+        let dns = Resolver::default();
+        let ask = || dns.resolve_with("Discord.com.", slow).unwrap()[0].octets()[3];
+        assert_eq!((ask(), ask()), (0, 0));
+        assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+        dns.lock().get_mut("discord.com").unwrap().expires = Instant::now();
+        let start = Instant::now();
+        assert_eq!((ask(), ask()), (0, 0)); // the old one, at once
+        assert!(start.elapsed() < Duration::from_millis(100));
+        while ask() == 0 {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(ASKED.load(Ordering::SeqCst), 2); // only one new lookup
     }
 
     #[test]

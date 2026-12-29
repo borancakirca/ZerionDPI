@@ -47,6 +47,26 @@ KULLANIM: ROBLOX
   açılmayabilir.
 
 
+YENİ SÜRÜM
+----------
+- Yeni sürüm çıkınca sol altta "Yeni sürümü kur" düğmesi belirir. Basınca
+  iner, denetlenir ve kurulur. Discord açıksa bir kez kapanıp yeniden açılır.
+- Sen basmadan hiçbir şey inmez.
+
+
+PING YÜKSEKSE
+-------------
+- Gecikme sayfasını aç ve 10 saniye bekle. Gecikmenin modemden mi, hattından
+  mı geldiğini ve ne yapabileceğini yazar.
+- Oyun ve ses ZerionDPI'dan geçmez; ZerionDPI ping'ini artırmaz, düşürmez de.
+
+
+AYARLAR
+-------
+- Bilgisayar açılınca başlatma, bildirimler, açık tema ve İngilizce Ayarlar
+  sayfasındadır. (To use it in English, turn on "English" there.)
+
+
 SORUN ÇIKARSA
 -------------
 - Durum sayfasında "Yeniden bağlan" düğmesine bas.
@@ -67,7 +87,7 @@ BİLİNEN SINIRLAR
   da engelliyorsa bu sürüm açmaz.
 - Tarayıcıdaki discord.com ve roblox.com'u açmaz. Oyunları Roblox
   uygulamasının içinden aç.
-- Türk Telekom'da denendi. Diğer sağlayıcılarda henüz denenmedi.
+- Türk Telekom ve Superbox'ta denendi. Diğer sağlayıcılarda henüz denenmedi.
 
 
 BİLGİSAYARDA NEYİ DEĞİŞTİRİR?
@@ -76,8 +96,8 @@ BİLGİSAYARDA NEYİ DEĞİŞTİRİR?
   ekler: NEW_UPDATE_ENDPOINT. ZerionDPI kapanınca satırı siler.
 - Açtığı Roblox'a, yalnızca o çalışırken geçerli bir proxy bilgisi verir
   (HTTPS_PROXY). Windows'un ayarlarına yazmaz.
-- Günlüğü ve uygulama seçimini %LOCALAPPDATA%\ZerionDPI klasöründe tutar.
-  Kaldırınca klasör silinir.
+- Günlüğü, uygulama seçimini ve ayarlarını %LOCALAPPDATA%\ZerionDPI
+  klasöründe tutar. Kaldırınca klasör silinir.
 - "Bilgisayar açılınca başlat" açıksa kullanıcına ait bir başlangıç kaydı
   ekler. Seçeneği kapatınca kayıt silinir.
 
@@ -87,8 +107,10 @@ GİZLİLİK
 - Mesajlarını, şifreni ve diğer şifreli Discord ve Roblox trafiğini okuyamaz.
 - Hesap istemez, kullanım verisi toplamaz ve göndermez.
 - Discord ve Roblox adreslerini bulmak için şifreli DNS sunucularına sorar.
-- Açılınca yeni sürüm olup olmadığını GitHub'a sorar. Kendiliğinden bir şey
-  indirmez.
+- Açılınca ve 12 saatte bir yeni sürüm olup olmadığını GitHub'a sorar.
+  Kendiliğinden bir şey indirmez.
+- Gecikme sayfası açıkken modemine, 1.1.1.1'e, Discord'a ve Roblox'a bağlantı
+  süresini ölçer.
 - İşlem kaydı yalnızca senin bilgisayarında durur.
 
 

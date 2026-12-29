@@ -2,7 +2,7 @@
 
 use crate::hosts::{is_ours, is_roblox};
 use crate::tls::{self, Strategy};
-use crate::{log, net, updates};
+use crate::{log, net, say, text, updates};
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
@@ -59,11 +59,11 @@ impl Proxy {
                     let proxy = self.clone();
                     let spawned = thread::Builder::new().stack_size(256 * 1024).spawn(move || {
                         if let Err(e) = proxy.handle(client) {
-                            proxy.log(format_args!("Bağlantı kapandı: {e}"));
+                            proxy.log(&text!("Bağlantı kapandı: {e}", "Connection closed: {e}"));
                         }
                     });
                     if let Err(e) = spawned {
-                        log!("Yeni bağlantı açılamadı: {e}");
+                        say!("Yeni bağlantı açılamadı: {e}", "No new connection could be opened: {e}");
                     }
                 }
                 Err(_) => thread::sleep(Duration::from_millis(50)),
@@ -71,7 +71,7 @@ impl Proxy {
         }
     }
 
-    fn log(&self, msg: std::fmt::Arguments) {
+    fn log(&self, msg: &str) {
         if self.verbose {
             log!("{msg}");
         }
@@ -93,7 +93,10 @@ impl Proxy {
                 Err(e) => return refuse(&mut client, e),
             };
             client.write_all(ESTABLISHED)?;
-            self.log(format_args!("{host} bağlandı (engelli değil, dokunulmadı)"));
+            self.log(&text!(
+                "{host} bağlandı (engelli değil, dokunulmadı)",
+                "{host} connected (not blocked, left alone)"
+            ));
             return relay(client, server);
         }
 
@@ -110,7 +113,8 @@ impl Proxy {
             return Ok(());
         }
         let (server, answer, used) = self.open(&host, &addrs, &hello)?;
-        self.log(format_args!("{host} bağlandı (yöntem: {})", used.name()));
+        let name = used.name();
+        self.log(&text!("{host} bağlandı (yöntem: {name})", "{host} connected (method: {name})"));
         client.write_all(&answer)?;
         relay(client, server)
     }
@@ -163,9 +167,10 @@ impl Proxy {
                     return Ok((server, answer, strategy));
                 }
                 Err(e) => {
-                    self.log(format_args!(
-                        "{host}: {} yöntemi tutmadı ({e}), sıradaki deneniyor",
-                        strategy.name()
+                    let name = strategy.name();
+                    self.log(&text!(
+                        "{host}: {name} yöntemi tutmadı ({e}), sıradaki deneniyor",
+                        "{host}: method {name} failed ({e}), trying the next"
                     ));
                     last = e;
                 }

@@ -1,5 +1,6 @@
 //! Which apps ZerionDPI looks after. The other one is left alone completely.
 
+use crate::lang::tr;
 use crate::{log, probe};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -28,6 +29,15 @@ impl Apps {
             Apps::Both => "Discord ve Roblox",
             Apps::Discord => "Sadece Discord",
             Apps::Roblox => "Sadece Roblox",
+        }
+    }
+
+    /// The name in the chosen language; `name` is what is saved.
+    pub fn label(self) -> &'static str {
+        match self {
+            Apps::Both => tr(self.name(), "Discord and Roblox"),
+            Apps::Discord => tr(self.name(), "Only Discord"),
+            Apps::Roblox => tr(self.name(), "Only Roblox"),
         }
     }
 

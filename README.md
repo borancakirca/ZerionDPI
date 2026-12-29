@@ -6,7 +6,7 @@ Türkiye'de Discord ve Roblox'u açan, **başka hiçbir programa dokunmayan** a�
 
 **[ZerionDPI-Setup.exe indir](https://github.com/borancakirca/ZerionDPI/releases/latest/download/ZerionDPI-Setup.exe)** (tek dosya; BENİ OKU ve lisanslar da içinde)
 
-> **Durum:** Windows'ta, Türk Telekom hattında denendi. Discord açıldı, mesajlar ve resimler geldi, ses kanalına bağlandı. Roblox kuruldu ve oyun açıldı. Valorant açıkken de denendi, sorun çıkmadı. Her değişiklikte, DNS engeli taklit edilen bir makinede gerçek Discord'un sohbet sunucusuna bağlandığı ve gerçek Roblox'un kurulduğu otomatik test ediliyor. Diğer servis sağlayıcılar henüz denenmedi.
+> **Durum:** Windows'ta, Türk Telekom ve Superbox hatlarında denendi. Discord açıldı, mesajlar ve resimler geldi, ses kanalına bağlandı. Roblox kuruldu ve oyun açıldı. Valorant açıkken de denendi, sorun çıkmadı. Her değişiklikte, DNS engeli taklit edilen bir makinede gerçek Discord'un sohbet sunucusuna bağlandığı ve gerçek Roblox'un kurulduğu otomatik test ediliyor. Diğer servis sağlayıcılar henüz denenmedi.
 
 ## Diğer oyunlara neden etki etmez?
 
@@ -36,9 +36,14 @@ GoodbyeDPI ve zapret, WinDivert adlı bir çekirdek sürücüsüyle bilgisayarı
 | --- | --- |
 | Durum | Hangi uygulama için çalışacağı, Discord ve Roblox'un bağlantısı, kullanılan yöntem ve son işlem |
 | Bağlantı testi | Hangi yöntemin hattında çalıştığı; raporu kopyalayabilirsin |
+| Gecikme | Gecikmenin modemden mi, hattan mı, sunucudan mı geldiği ve ne yapabileceğin |
 | Günlük | ZerionDPI'ın yaptığı her işlem |
-| Ayarlar | Bilgisayar açılınca başlatma |
-| Yardım | BENİ OKU, sorun bildirme, yeni sürümler ve lisanslar |
+| Ayarlar | Bilgisayar açılınca başlatma, bildirimler, açık tema ve İngilizce |
+| Yardım | BENİ OKU, sorun bildirme, sürümler ve lisanslar |
+
+**Güncelleme:** yeni sürüm çıkınca sol altta **Yeni sürümü kur** düğmesi belirir. Bastığında kurulum dosyası GitHub'dan iner, SHA-256 özeti karşılaştırılır ve kurulur; ZerionDPI kaldığı yerden devam eder. Sen basmadan hiçbir şey inmez.
+
+**Ping yüksekse** Gecikme sayfasını aç. Oyun ve ses ZerionDPI'dan geçmediği için ZerionDPI ping'i artırmaz, düşürmez de; sayfa gecikmenin nerede oluştuğunu gösterir.
 
 GoodbyeDPI veya zapret servisi kuruluysa önce onu kaldır; yoksa sürücüsü çalışmaya devam eder.
 
@@ -48,7 +53,7 @@ Sorun bildirirken **Bağlantı testi** sayfasındaki raporu ve **Günlük** sayf
 
 - Discord'un kendi ayar dosyasına (`%APPDATA%\discord\settings.json`) tek satır ekler: `NEW_UPDATE_ENDPOINT`. Discord'un güncelleyicisi başka bir proxy ayarı tanımaz. ZerionDPI kapanınca satır silinir.
 - Açtığı Roblox'a `HTTPS_PROXY` değişkenini verir. Bu yalnızca o Roblox süreci için geçerlidir, Windows'un ortam değişkenlerine yazılmaz.
-- Günlüğü ve uygulama seçimini kendi klasöründe (`%LOCALAPPDATA%\ZerionDPI`) tutar. Kaldırınca klasör silinir.
+- Günlüğü, uygulama seçimini ve ayarlarını kendi klasöründe (`%LOCALAPPDATA%\ZerionDPI`) tutar. Kaldırınca klasör silinir.
 - "Bilgisayar açılınca başlat" açıksa senin kullanıcına ait bir başlangıç kaydı ekler. Seçeneği kapatınca silinir.
 
 Bunun dışında hiçbir şeye dokunmaz: sürücü, servis, sertifika, DNS, sistem proxy'si ve Windows'un ortam değişkenleri aynı kalır. Bunu [her değişiklikte çalışan test](.github/scripts/windows-test.ps1) denetler.
@@ -69,7 +74,8 @@ Sertifika kurmaz; mesajlarını, girişini ve diğer şifreli trafiğini okuyama
 - **Sesli sohbet:** ses UDP ile doğrudan gider, ZerionDPI'dan geçmez. Servis sağlayıcın sesi de engelliyorsa bu sürüm onu açmaz.
 - **Roblox:** oyun sunucularına bağlantı UDP ile doğrudan gider. Servis sağlayıcın onu da engelliyorsa bu sürüm açmaz.
 - Tarayıcıdaki discord.com ve roblox.com'u açmaz; uygulamalar içindir. Oyunları Roblox uygulamasının içinden aç.
-- Açılınca yeni sürüm olup olmadığını GitHub'a sorar. Kendiliğinden bir şey indirmez veya kurmaz.
+- Açılınca ve 12 saatte bir yeni sürüm olup olmadığını GitHub'a sorar. Kendiliğinden bir şey indirmez veya kurmaz.
+- Gecikme sayfası açıkken modemine, 1.1.1.1'e, Discord'a ve Roblox'a bağlantı süresini ölçer. Durum sayfası da açıkken yalnızca seçili uygulamayı ölçer.
 - Exe imzalı olmadığı için SmartScreen uyarı verebilir.
 
 ## Derleme
@@ -78,7 +84,7 @@ Sertifika kurmaz; mesajlarını, girişini ve diğer şifreli trafiğini okuyama
 cargo build --release
 ```
 
-Kurulum dosyası [Inno Setup](https://jrsoftware.org/isinfo.php) ile `installer/ZerionDPI.iss` üzerinden üretilir. GitHub Actions her değişiklikte Windows'ta test edip kurulum dosyasını hazırlar; `v0.3.0` gibi bir etiket gönderilince Release oluşturur.
+Kurulum dosyası [Inno Setup](https://jrsoftware.org/isinfo.php) ile `installer/ZerionDPI.iss` üzerinden üretilir. GitHub Actions her değişiklikte Windows'ta test edip kurulum dosyasını hazırlar; `v0.4.0` gibi bir etiket gönderilince Release oluşturur.
 
 ## Lisans
 

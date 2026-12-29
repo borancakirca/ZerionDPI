@@ -38,11 +38,14 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use zeriondpi::apps::Apps;
-use zeriondpi::controller::{Controller, Phase};
+use zeriondpi::controller::{Controller, Phase, Status, Update};
 use zeriondpi::dns::Resolver;
+use zeriondpi::lang::{self, tr};
+use zeriondpi::latency::{Monitor, Samples, Target, Watch};
 use zeriondpi::roblox::State;
+use zeriondpi::settings::Settings;
 use zeriondpi::tls::Strategy;
-use zeriondpi::{log, probe};
+use zeriondpi::{log, probe, say, text};
 
 const CLASS: PCWSTR = w!("ZerionDPI.Window");
 
@@ -52,6 +55,10 @@ const WM_TRAY: u32 = WM_APP + 2;
 const WM_SHOW: u32 = WM_APP + 3;
 const WM_EXIT: u32 = WM_APP + 4;
 const WM_TESTED: u32 = WM_APP + 5;
+const WM_MEASURED: u32 = WM_APP + 6;
+
+/// Given by the installer after an update while Discord was open.
+const RESUME: &str = "--resume";
 
 const LOG_VIEW: usize = 103;
 const MENU_SHOW: usize = 201;
@@ -67,7 +74,12 @@ struct Ui {
     page: Cell<Page>,
     dpi: Cell<u32>,
     fonts: RefCell<Fonts>,
-    log_brush: HBRUSH,
+    log_brush: Cell<HBRUSH>,
+    settings: Cell<Settings>,
+    monitor: OnceCell<Monitor>,
+    samples: RefCell<[Samples; 4]>,
+    /// What was last told about, to notice changes.
+    told: RefCell<Option<Status>>,
     /// How much of the log file is shown, and its last line.
     log_read: Cell<u64>,
     last_event: RefCell<String>,
@@ -102,10 +114,12 @@ pub fn run(argument: Option<&str>) {
         }
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
+    let settings = Settings::load();
+    lang::set_english(settings.english);
     if let Some(path) = log::default_path() {
         let _ = log::to_file(&path);
     }
-    std::panic::set_hook(Box::new(|p| log::line(format_args!("Beklenmeyen hata: {p}"))));
+    std::panic::set_hook(Box::new(|p| say!("Beklenmeyen hata: {p}", "Unexpected error: {p}")));
     paint::init();
 
     // SAFETY: the window procedure matches the class, and every handle is used
@@ -117,7 +131,7 @@ pub fn run(argument: Option<&str>) {
             hInstance: instance,
             hIcon: icon(true, SM_CXICON),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-            hbrBackground: CreateSolidBrush(paint::colorref(view::BACKGROUND)),
+            hbrBackground: CreateSolidBrush(paint::colorref(view::theme(settings.light).background)),
             lpszClassName: CLASS,
             ..std::mem::zeroed()
         };
@@ -129,7 +143,11 @@ pub fn run(argument: Option<&str>) {
                 page: Cell::new(Page::Status),
                 dpi: Cell::new(dpi),
                 fonts: RefCell::default(),
-                log_brush: CreateSolidBrush(paint::colorref(view::CARD)),
+                log_brush: Cell::new(null_mut()),
+                settings: Cell::new(settings),
+                monitor: OnceCell::new(),
+                samples: RefCell::default(),
+                told: RefCell::default(),
                 log_read: Cell::new(0),
                 last_event: RefCell::default(),
                 shown_uptime: RefCell::default(),
@@ -156,28 +174,29 @@ pub fn run(argument: Option<&str>) {
             null(),
         );
         if window.is_null() {
-            MessageBoxW(null_mut(), w!("Pencere açılamadı."), w!("ZerionDPI"), MB_ICONERROR);
+            let text = wide(tr("Pencere açılamadı.", "The window could not be opened."));
+            MessageBoxW(null_mut(), text.as_ptr(), w!("ZerionDPI"), MB_ICONERROR);
             return;
         }
-        let dark = 1;
-        DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&raw const dark).cast(), 4);
-        // Windows 10 does not know this one and keeps its own color.
-        let caption = paint::colorref(view::BACKGROUND);
-        DwmSetWindowAttribute(window, DWMWA_CAPTION_COLOR as u32, (&raw const caption).cast(), 4);
-
         with_ui(|ui| {
             let target = window as isize;
             let _ = ui.controller.set(Controller::new(move || {
                 PostMessageW(target as HWND, WM_STATUS, 0, 0);
             }));
-            ui.status_changed();
+            let _ = ui.monitor.set(Monitor::new(move || {
+                PostMessageW(target as HWND, WM_MEASURED, 0, 0);
+            }));
             ui.tray(NIM_ADD, None);
+            ui.status_changed();
             if argument == Some(autostart::ARGUMENT) {
                 // Discord is left alone until it is opened.
                 ui.controller().turn_on(false);
             } else {
                 ShowWindow(window, SW_SHOW);
                 SetFocus(ui.control(view::TOGGLE));
+                if argument == Some(RESUME) {
+                    ui.controller().turn_on(true);
+                }
             }
         });
 
@@ -272,9 +291,11 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wp: WPARAM, lp: LP
         // Everything is painted, in one go, by WM_PAINT.
         WM_ERASEBKGND => return 1,
         WM_CTLCOLORSTATIC => {
-            SetTextColor(wp as HDC, paint::colorref(view::TEXT));
-            SetBkColor(wp as HDC, paint::colorref(view::CARD));
-            return with_ui(|ui| ui.log_brush as LRESULT);
+            return with_ui(|ui| {
+                SetTextColor(wp as HDC, paint::colorref(ui.theme().text));
+                SetBkColor(wp as HDC, paint::colorref(ui.theme().card));
+                ui.log_brush.get() as LRESULT
+            });
         }
         WM_SHOWWINDOW => with_ui(|ui| ui.shown(wp != 0)),
         WM_TIMER if wp == HOVER_TIMER => with_ui(|ui| ui.look_for_mouse()),
@@ -285,6 +306,7 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wp: WPARAM, lp: LP
             return DefWindowProcW(window, msg, wp, lp);
         }
         WM_TESTED => with_ui(|ui| ui.test_changed()),
+        WM_MEASURED => with_ui(|ui| ui.measured()),
         WM_STATUS => with_ui(|ui| ui.status_changed()),
         WM_SHOW => with_ui(|ui| ui.show()),
         WM_EXIT => with_ui(|ui| ui.exit()),
@@ -354,14 +376,58 @@ impl Ui {
             )
         };
         for c in &CONTROLS {
-            child(w!("BUTTON"), c.text, BS_OWNERDRAW as u32, c.id);
+            child(w!("BUTTON"), c.text(), BS_OWNERDRAW as u32, c.id);
         }
         let style = WS_VSCROLL | (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32;
         let log = child(w!("EDIT"), "", style, LOG_VIEW);
         SendMessageW(log, EM_SETLIMITTEXT, 0, 0); // no limit
-        SetWindowTheme(log, w!("DarkMode_Explorer"), null());
+        self.set_theme();
         self.set_dpi(GetDpiForWindow(window));
         self.arrange();
+    }
+
+    fn theme(&self) -> &'static view::Theme {
+        view::theme(self.settings.get().light)
+    }
+
+    unsafe fn set_theme(&self) {
+        let window = self.window.get();
+        let light = self.settings.get().light;
+        let dark = !light as i32;
+        DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&raw const dark).cast(), 4);
+        // Windows 10 does not know this one and keeps its own color.
+        let caption = paint::colorref(self.theme().background);
+        DwmSetWindowAttribute(window, DWMWA_CAPTION_COLOR as u32, (&raw const caption).cast(), 4);
+        let bars = if light { w!("Explorer") } else { w!("DarkMode_Explorer") };
+        SetWindowTheme(self.control(LOG_VIEW), bars, null());
+        let brush = CreateSolidBrush(paint::colorref(self.theme().card));
+        let old = self.log_brush.replace(brush);
+        if !old.is_null() {
+            DeleteObject(old);
+        }
+    }
+
+    /// Changes one of the settings and shows it everywhere.
+    unsafe fn change(&self, change: impl FnOnce(&mut Settings)) {
+        let mut settings = self.settings.get();
+        change(&mut settings);
+        self.settings.set(settings);
+        if let Err(e) = settings.save() {
+            self.error(&text!("Ayar kaydedilemedi: {e}", "The setting could not be saved: {e}"));
+        }
+        lang::set_english(settings.english);
+        self.set_theme();
+        for c in &CONTROLS {
+            self.set_text(c.id, c.text());
+        }
+        self.shown_uptime.take();
+        self.controller().refresh();
+        self.test_changed();
+        self.status_changed();
+    }
+
+    unsafe fn set_text(&self, id: usize, text: &str) {
+        SetWindowTextW(self.control(id), wide(text).as_ptr());
     }
 
     unsafe fn set_dpi(&self, dpi: u32) {
@@ -419,6 +485,33 @@ impl Ui {
         let log = self.control(LOG_VIEW);
         ShowWindow(log, if page == Page::Log { SW_SHOW } else { SW_HIDE });
         RedrawWindow(self.window.get(), null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
+        self.measure();
+    }
+
+    /// Measures only what is on the screen.
+    unsafe fn measure(&self) {
+        let (Some(monitor), Some(controller)) = (self.monitor.get(), self.controller.get()) else { return };
+        let status = controller.status();
+        let what = match self.page.get() {
+            _ if IsWindowVisible(self.window.get()) == 0 || IsIconic(self.window.get()) != 0 => {
+                Watch::Nothing
+            }
+            Page::Latency => Watch::All,
+            Page::Status if status.phase != Phase::On => Watch::Nothing,
+            Page::Status if status.apps.discord() => Watch::One(Target::Discord),
+            Page::Status => Watch::One(Target::Roblox),
+            _ => Watch::Nothing,
+        };
+        monitor.watch(what);
+    }
+
+    unsafe fn measured(&self) {
+        if let Some(monitor) = self.monitor.get() {
+            self.samples.replace(monitor.samples());
+        }
+        if matches!(self.page.get(), Page::Status | Page::Latency) {
+            InvalidateRect(self.window.get(), null(), 0);
+        }
     }
 
     unsafe fn open_page(&self, page: Page) {
@@ -438,17 +531,27 @@ impl Ui {
             view::ROBLOX => self.controller().open_roblox(),
             view::AUTOSTART => {
                 if let Err(e) = autostart::set_enabled(!autostart::is_enabled()) {
-                    self.error(&format!("Başlangıç ayarı değiştirilemedi: {e}"));
+                    self.error(&text!(
+                        "Başlangıç ayarı değiştirilemedi: {e}",
+                        "The start-up setting could not be changed: {e}"
+                    ));
                 }
                 InvalidateRect(self.control(view::AUTOSTART), null(), 0);
             }
+            view::NOTIFY => self.change(|s| s.notify = !s.notify),
+            view::LIGHT_THEME => self.change(|s| s.light = !s.light),
+            view::ENGLISH => self.change(|s| s.english = !s.english),
+            view::NEWER => self.update(),
             view::TEST => self.start_test(),
             view::COPY_TEST => {
                 let report = match &*self.test() {
                     Test::Done(reports) => probe::describe(reports),
                     _ => return,
                 };
-                let title = concat!("ZerionDPI ", env!("CARGO_PKG_VERSION"), " bağlantı testi");
+                let title = tr(
+                    concat!("ZerionDPI ", env!("CARGO_PKG_VERSION"), " bağlantı testi"),
+                    concat!("ZerionDPI ", env!("CARGO_PKG_VERSION"), " connection test"),
+                );
                 self.copy(&format!("{title}\n\n{report}\n").replace('\n', "\r\n"));
             }
             view::COPY_LOG => {
@@ -466,7 +569,7 @@ impl Ui {
             view::README => self.open_document("BENI OKU.txt"),
             view::LICENSES => self.open_document("UCUNCU TARAF LISANSLARI.txt"),
             view::REPORT_PROBLEM => self.open(&format!("{REPOSITORY}/issues/new")),
-            view::RELEASES | view::NEWER => self.open(&format!("{REPOSITORY}/releases/latest")),
+            view::RELEASES => self.open(&format!("{REPOSITORY}/releases")),
             _ => {
                 if let Some(apps) = id.checked_sub(view::CHOICE).and_then(|i| Apps::ALL.get(i)) {
                     self.controller().choose(*apps);
@@ -487,7 +590,7 @@ impl Ui {
         let result =
             ShellExecuteW(self.window.get(), w!("open"), file.as_ptr(), null(), null(), SW_SHOWNORMAL);
         if result as isize <= 32 {
-            self.error(&format!("Açılamadı: {what}"));
+            self.error(&text!("Açılamadı: {what}", "Could not open: {what}"));
         }
     }
 
@@ -502,7 +605,10 @@ impl Ui {
         const CF_UNICODETEXT: u32 = 13;
         let text = wide(text);
         if OpenClipboard(self.window.get()) == 0 {
-            return self.error("Panoyu başka bir program kullanıyor, yeniden dene.");
+            return self.error(tr(
+                "Panoyu başka bir program kullanıyor, yeniden dene.",
+                "Another program is using the clipboard, try again.",
+            ));
         }
         EmptyClipboard();
         let memory = GlobalAlloc(GMEM_MOVEABLE, text.len() * 2);
@@ -527,8 +633,11 @@ impl Ui {
             let mut methods = vec![Strategy::Direct];
             methods.extend(Strategy::BYPASS);
             let reports = probe::run(&Resolver::default(), probe::ALL, &methods);
-            let best = probe::best(&reports[1..]).map_or("yok", |b| b.strategy.name());
-            log::line(format_args!("Bağlantı testi bitti, en uygun yöntem: {best}"));
+            let best = probe::best(&reports[1..]).map_or(tr("yok", "none"), |b| b.strategy.name());
+            say!(
+                "Bağlantı testi bitti, en uygun yöntem: {best}",
+                "Connection test done, best method: {best}"
+            );
             *test.lock().unwrap_or_else(|e| e.into_inner()) = Test::Done(reports);
             PostMessageW(window as HWND, WM_TESTED, 0, 0);
         });
@@ -537,37 +646,98 @@ impl Ui {
 
     unsafe fn test_changed(&self) {
         let text = match *self.test() {
-            Test::NotRun => w!("Testi başlat"),
-            Test::Running => w!("Deneniyor..."),
-            Test::Done(_) => w!("Yeniden dene"),
+            Test::NotRun => tr("Testi başlat", "Start test"),
+            Test::Running => tr("Deneniyor...", "Testing..."),
+            Test::Done(_) => tr("Yeniden dene", "Test again"),
         };
-        SetWindowTextW(self.control(view::TEST), text);
+        self.set_text(view::TEST, text);
         self.arrange();
     }
 
     /// What the button on the Roblox card does now; `None` while it is busy.
-    fn roblox_button(&self) -> Option<PCWSTR> {
+    fn roblox_button(&self) -> Option<&'static str> {
         let status = self.controller.get()?.status();
         if !status.apps.roblox() {
             return None;
         }
         match status.roblox {
-            State::NotInstalled => Some(w!("Roblox'u kur")),
-            State::Closed => Some(w!("Roblox'u aç")),
-            State::Outside => Some(w!("ZerionDPI ile yeniden aç")),
-            State::Failed => Some(w!("Yeniden dene")),
+            State::NotInstalled => Some(tr("Roblox'u kur", "Install Roblox")),
+            State::Closed => Some(tr("Roblox'u aç", "Open Roblox")),
+            State::Outside => Some(tr("ZerionDPI ile yeniden aç", "Reopen with ZerionDPI")),
+            State::Failed => Some(tr("Yeniden dene", "Try again")),
             State::Downloading(_) | State::Installing | State::Opening | State::Connected => None,
         }
     }
 
     unsafe fn status_changed(&self) {
+        let Some(status) = self.controller.get().map(Controller::status) else { return };
         if let Some(text) = self.roblox_button() {
-            SetWindowTextW(self.control(view::ROBLOX), text);
+            self.set_text(view::ROBLOX, text);
         }
-        let name = if self.phase() == Phase::Off { w!("Aç") } else { w!("Kapat") };
-        SetWindowTextW(self.control(view::TOGGLE), name);
+        self.set_text(view::TOGGLE, self.toggle_text());
+        let progress;
+        let update = match status.update {
+            Update::None => tr("Yeni sürümü kur", "Install update"),
+            Update::Downloading(percent) => {
+                progress = text!("İndiriliyor: %{percent}", "Downloading: {percent}%");
+                &progress
+            }
+            Update::Installing => tr("Kuruluyor...", "Installing..."),
+            Update::Failed => tr("Olmadı, yeniden dene", "Failed, try again"),
+        };
+        self.set_text(view::NEWER, update);
         self.arrange();
         self.tray(NIM_MODIFY, None);
+        self.notify(status);
+    }
+
+    fn toggle_text(&self) -> &'static str {
+        if self.phase() == Phase::Off {
+            tr("Aç", "Turn on")
+        } else {
+            tr("Kapat", "Turn off")
+        }
+    }
+
+    /// Tells about a change that the closed window can not show.
+    unsafe fn notify(&self, status: Status) {
+        let Some(before) = self.told.replace(Some(status.clone())) else { return };
+        if !self.settings.get().notify || IsWindowVisible(self.window.get()) != 0 {
+            return;
+        }
+        let text = if status.phase == Phase::Failed && before.phase != Phase::Failed {
+            status.detail
+        } else if status.connected && !before.connected {
+            tr("Discord bağlandı.", "Discord is connected.").into()
+        } else if status.roblox == State::Connected && before.roblox != State::Connected {
+            tr("Roblox bağlandı.", "Roblox is connected.").into()
+        } else if let (Some(version), None) = (&status.newer, &before.newer) {
+            text!("Yeni sürüm hazır: {version}", "A new version is ready: {version}")
+        } else {
+            return;
+        };
+        self.tray(NIM_MODIFY, Some(&text));
+    }
+
+    /// Asks first, because the installer closes Discord.
+    unsafe fn update(&self) {
+        let status = self.controller().status();
+        let Some(version) = status.newer else { return };
+        if !matches!(status.update, Update::None | Update::Failed) {
+            return;
+        }
+        let mut question =
+            text!("ZerionDPI {version} indirilip kurulsun mu?", "Download and install ZerionDPI {version}?");
+        if status.connected {
+            question += tr(
+                "\n\nDiscord bu sırada kapanıp yeniden açılır. Görüşmedeysen önce görüşmeyi bitir.",
+                "\n\nDiscord closes and opens again meanwhile. If you are in a call, finish it first.",
+            );
+        }
+        let style = MB_YESNO | MB_ICONQUESTION;
+        if MessageBoxW(self.window.get(), wide(&question).as_ptr(), w!("ZerionDPI"), style) == IDYES {
+            self.controller().update();
+        }
     }
 
     /// Lights up the button under the mouse.
@@ -603,9 +773,12 @@ impl Ui {
         } else {
             KillTimer(self.window.get(), TIMER);
         }
+        // The window counts as visible only after this message.
+        PostMessageW(self.window.get(), WM_STATUS, 0, 0);
     }
 
     unsafe fn refresh(&self) {
+        self.measure(); // the window may have been minimized or restored
         let new_lines = self.read_log();
         let running = self.controller.get().and_then(|c| c.status().running);
         let uptime = running.map(|(_, since)| view::uptime(since.elapsed())).unwrap_or_default();
@@ -654,7 +827,13 @@ impl Ui {
         }
         ShowWindow(self.window.get(), SW_HIDE);
         if !self.told_about_tray.replace(true) {
-            self.tray(NIM_MODIFY, Some("Arka planda açık. Kapatmak için bu simgeye sağ tıkla."));
+            self.tray(
+                NIM_MODIFY,
+                Some(tr(
+                    "Arka planda açık. Kapatmak için bu simgeye sağ tıkla.",
+                    "Still running. Right-click this icon to close it.",
+                )),
+            );
         }
     }
 
@@ -674,7 +853,12 @@ impl Ui {
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         data.uCallbackMessage = WM_TRAY;
         data.hIcon = icon(on, SM_CXSMICON);
-        copy_wide(&mut data.szTip, if on { "ZerionDPI açık" } else { "ZerionDPI kapalı" });
+        let tip = if on {
+            tr("ZerionDPI açık", "ZerionDPI is on")
+        } else {
+            tr("ZerionDPI kapalı", "ZerionDPI is off")
+        };
+        copy_wide(&mut data.szTip, tip);
         if let Some(text) = balloon {
             data.uFlags |= NIF_INFO;
             copy_wide(&mut data.szInfoTitle, "ZerionDPI");
@@ -685,12 +869,12 @@ impl Ui {
 
     unsafe fn tray_menu(&self) {
         let menu = CreatePopupMenu();
-        let toggle = if self.phase() == Phase::Off { w!("Aç") } else { w!("Kapat") };
-        AppendMenuW(menu, MF_STRING, view::TOGGLE, toggle);
-        AppendMenuW(menu, MF_STRING, MENU_SHOW, w!("Pencereyi göster"));
-        AppendMenuW(menu, MF_STRING, MENU_LOG, w!("Günlüğü göster"));
+        let add = |id, text: &str| AppendMenuW(menu, MF_STRING, id, wide(text).as_ptr());
+        add(view::TOGGLE, self.toggle_text());
+        add(MENU_SHOW, tr("Pencereyi göster", "Show window"));
+        add(MENU_LOG, tr("Günlüğü göster", "Show log"));
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        AppendMenuW(menu, MF_STRING, MENU_EXIT, w!("Çıkış"));
+        add(MENU_EXIT, tr("Çıkış", "Exit"));
         let mut at = POINT { x: 0, y: 0 };
         GetCursorPos(&mut at);
         // Without this the menu stays open when the user clicks elsewhere.
@@ -717,6 +901,9 @@ impl Ui {
             test: &self.test(),
             last_event: &self.last_event.borrow(),
             autostart: autostart::is_enabled(),
+            settings: self.settings.get(),
+            samples: &self.samples.borrow(),
+            theme: self.theme(),
             fonts: &self.fonts.borrow(),
             dpi: self.dpi.get(),
         });
@@ -731,7 +918,7 @@ impl Ui {
         let old = SelectObject(memory, bitmap);
         {
             let c = Canvas::new(memory);
-            c.fill_rect(&r, view::BACKGROUND);
+            c.fill_rect(&r, self.theme().background);
             self.with_view(|v| v.draw(&c));
         }
         BitBlt(dc, 0, 0, r.right, r.bottom, memory, 0, 0, SRCCOPY);

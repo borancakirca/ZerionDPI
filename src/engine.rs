@@ -1,9 +1,10 @@
 //! Turns the bypass on and off.
 
 use crate::dns::Resolver;
+use crate::lang::tr;
 use crate::proxy::Proxy;
 use crate::tls::Strategy;
-use crate::{log, net, probe};
+use crate::{net, probe, say};
 use std::io;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
@@ -11,6 +12,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 pub const DEFAULT_PORT: u16 = 18650;
+
+const WARM: [&str; 3] = ["media.discordapp.net", "images-ext-1.discordapp.net", "discordapp.com"];
 
 pub struct Engine {
     proxy: Arc<Proxy>,
@@ -33,6 +36,11 @@ impl Engine {
             Some(m) => m,
             None => pick_method(&dns, servers)?,
         };
+        // Discord asks for these as soon as it opens.
+        for host in WARM {
+            let dns = dns.clone();
+            std::thread::spawn(move || dns.resolve(host));
+        }
         let lookup = move |host: &str, port| net::discord_addrs(&dns, host, port);
         Self::serve(listener, method, Proxy::new(Box::new(lookup), method, verbose))
             .map_err(|e| e.to_string())
@@ -68,14 +76,19 @@ impl Drop for Engine {
 }
 
 fn pick_method(dns: &Resolver, servers: &'static [&'static str]) -> Result<Strategy, String> {
-    log!("Bağlantı test ediliyor...");
+    say!("Bağlantı test ediliyor...", "Testing the connection...");
     let reports = probe::run(dns, servers, &Strategy::BYPASS);
     let total = servers.len();
     for r in &reports {
-        log!("  {:<18} {}/{total} sunucu açık", r.strategy.name(), r.passed());
+        let (name, passed) = (r.strategy.name(), r.passed());
+        say!("  {name:<18} {passed}/{total} sunucu açık", "  {name:<18} {passed}/{total} servers open");
     }
-    let best = probe::best(&reports).ok_or("Sunuculara ulaşılamadı. İnternet bağlantını kontrol et.")?;
-    log!("Seçilen yöntem: {}", best.strategy.name());
+    let best = probe::best(&reports).ok_or(tr(
+        "Sunuculara ulaşılamadı. İnternet bağlantını kontrol et.",
+        "The servers can not be reached. Check your internet connection.",
+    ))?;
+    let name = best.strategy.name();
+    say!("Seçilen yöntem: {name}", "Chosen method: {name}");
     Ok(best.strategy)
 }
 

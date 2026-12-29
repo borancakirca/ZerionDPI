@@ -98,11 +98,22 @@ Copy-Item $log "$out\islemler-1.log"
 Click 112
 Click 105
 Check 'Paneldeki baglanti testi calisti' (Until 40 { Select-String 'Bağlantı testi bitti, en uygun yöntem: (?!yok)' $log -Encoding utf8 })
-foreach ($page in @(112, 'test'), @(113, 'gunluk'), @(114, 'ayarlar'), @(115, 'yardim')) {
+foreach ($page in @(112, 'test'), @(113, 'gunluk'), @(114, 'ayarlar'), @(115, 'yardim'), @(116, 'gecikme')) {
   Click $page[0]
-  Start-Sleep 1
+  Start-Sleep $(if ($page[0] -eq 116) { 14 } else { 1 })
   Shot $page[1]
 }
+# Light theme and English, and back
+$options = "$env:LOCALAPPDATA\ZerionDPI\ayarlar.txt"
+Click 142
+Click 143
+Check 'Tema ve dil secildi' (Until 5 { "$(Get-Content $options -EA 0)" -eq 'dil=en tema=acik bildirim=acik' })
+Click 114
+Start-Sleep 1
+Shot 'acik-tema-ingilizce'
+Click 142
+Click 143
+Check 'Tema ve dil geri alindi' (Until 5 { "$(Get-Content $options -EA 0)" -eq 'dil=tr tema=koyu bildirim=acik' })
 Click 111
 $during = Computer-State
 
@@ -151,6 +162,16 @@ Click 131
 Click 114
 Click 102
 Check 'Baslangic secenegi kapandi' (Until 5 { -not (Get-ItemProperty $run).ZerionDPI })
+
+# --- The installer as the update button starts it
+$old = (Get-Process ZerionDPI).Id
+$update = Start-Process dist\ZerionDPI-Setup.exe -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/MERGETASKS=!autostart', '/UPDATE=open' -PassThru
+Check 'Guncelleme bitti' ((Until 60 { $update.HasExited }) -and $update.ExitCode -eq 0)
+Check 'Guncellemeden sonra ZerionDPI geri geldi' (Until 20 { $new = (Get-Process ZerionDPI -EA 0).Id; $new -and $new -ne $old })
+Check 'Guncellemeden sonra Discord acildi' (Until 60 { (Discord-Main).CommandLine -match '--proxy-server=https=127.0.0.1:' })
+Check 'Guncelleme baslangic secenegine dokunmadi' (-not (Get-ItemProperty $run).ZerionDPI)
+Shot 'guncellemeden-sonra'
+Click 114
 Click 102
 Check 'Baslangic secenegi acildi' (Until 5 { (Get-ItemProperty $run).ZerionDPI -eq $command })
 
