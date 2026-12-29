@@ -1,7 +1,9 @@
 # Installs ZerionDPI, the real Discord and the real Roblox on a throwaway machine, imitates the
 # DNS block, and checks that Discord opens and that nothing else changes.
 # -Fresh: Discord is installed for the first time while ZerionDPI is on.
-param([switch]$Fresh)
+# -Silent: with -s, which leaves out Discord's own first start. Alone, such a
+# Discord never gets past "checking for updates"; ZerionDPI has to make up for it.
+param([switch]$Fresh, [switch]$Silent)
 $ErrorActionPreference = 'Stop'
 $out = New-Item -ItemType Directory out -Force
 $app = "$env:LOCALAPPDATA\Programs\ZerionDPI"
@@ -52,10 +54,8 @@ function Computer-State {
 
 # --- Discord, then the block
 Invoke-WebRequest 'https://discord.com/api/downloads/distributions/app/installers/latest?channel=stable&platform=win&arch=x64' -OutFile "$env:TEMP\DiscordSetup.exe"
-# Not with -s: a silent installation never makes Discord's first start, and
-# without that no later start gets past "checking for updates".
 function Install-Discord {
-  Start-Process "$env:TEMP\DiscordSetup.exe"
+  if ($Silent) { Start-Process "$env:TEMP\DiscordSetup.exe" -ArgumentList '-s' } else { Start-Process "$env:TEMP\DiscordSetup.exe" }
   Check 'Discord kuruldu' (Until 90 { Test-Path "$env:LOCALAPPDATA\Discord\app-*\Discord.exe" })
 }
 if (-not $Fresh) {

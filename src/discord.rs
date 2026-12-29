@@ -4,11 +4,13 @@ use std::path::{Path, PathBuf};
 
 const EDITIONS: [&str; 3] = ["Discord", "DiscordPTB", "DiscordCanary"];
 
+/// The first start after installation. Until one with this switch is finished,
+/// Discord stays on "checking for updates" for good.
+const FIRST_RUN: &str = "--squirrel-firstrun";
+
 /// Switches that a restarted Discord must get again: opened straight to the
-/// tray, as at sign-in, and the first start after installation. Without the
-/// second one a new Discord never registers itself and stays on "checking for
-/// updates" for good.
-const KEPT: [&str; 2] = ["--start-minimized", "--squirrel-firstrun"];
+/// tray, as at sign-in, and the first start.
+const KEPT: [&str; 2] = ["--start-minimized", FIRST_RUN];
 
 /// A running Discord.
 pub struct Discord {
@@ -49,6 +51,18 @@ fn app_exe(exe: PathBuf) -> PathBuf {
     app.and_then(|(dir, name)| newest_app(dir, name)).unwrap_or(exe)
 }
 
+/// What Discord is started with. A first start that never finished, because it
+/// was cut off or had no `FIRST_RUN`, is made up for: Discord creates its
+/// `modules` folder at the end of it.
+fn arguments(exe: &Path, port: u16, switches: &[&'static str]) -> Vec<String> {
+    let mut all = vec![proxy_switch(port)];
+    all.extend(switches.iter().map(|s| s.to_string()));
+    if !switches.contains(&FIRST_RUN) && !exe.with_file_name("modules").is_dir() {
+        all.push(FIRST_RUN.to_owned());
+    }
+    all
+}
+
 fn proxy_switch(port: u16) -> String {
     format!("--proxy-server=https=127.0.0.1:{port}")
 }
@@ -59,7 +73,7 @@ fn proxy_switch(port: u16) -> String {
 fn classify(command_line: &str, port: u16) -> Option<(bool, Vec<&'static str>)> {
     let has = |switch: &str| command_line.split_whitespace().any(|a| a.trim_matches('"') == switch);
     let switches: Vec<_> = KEPT.into_iter().filter(|s| has(s)).collect();
-    let installing = command_line.contains("--squirrel-") && !has("--squirrel-firstrun");
+    let installing = command_line.contains("--squirrel-") && !has(FIRST_RUN);
     if command_line.contains("--type=") || installing {
         return None;
     }
@@ -117,10 +131,9 @@ mod windows {
 
     /// The switch is given to this one process, not to Windows, and programs
     /// that Discord opens do not inherit it.
-    pub fn start(exe: &Path, port: u16, switches: &[&str]) -> io::Result<()> {
+    pub fn start(exe: &Path, port: u16, switches: &[&'static str]) -> io::Result<()> {
         Command::new(exe)
-            .arg(proxy_switch(port))
-            .args(switches)
+            .args(arguments(exe, port, switches))
             .creation_flags(DETACHED_PROCESS)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -151,6 +164,19 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(found.as_ref(), Some(&from_launcher));
         assert!(found.unwrap().ends_with("app-1.0.9123/Discord.exe"));
+    }
+
+    #[test]
+    fn makes_up_for_an_unfinished_first_start() {
+        let root = std::env::temp_dir().join(format!("zeriondpi-first-{}", std::process::id()));
+        let exe = root.join("Discord.exe");
+        let proxy = "--proxy-server=https=127.0.0.1:1";
+        assert_eq!(arguments(&exe, 1, &[]), [proxy, FIRST_RUN]);
+        assert_eq!(arguments(&exe, 1, &[FIRST_RUN]), [proxy, FIRST_RUN]);
+        std::fs::create_dir_all(root.join("modules")).unwrap();
+        let healthy = arguments(&exe, 1, &["--start-minimized"]);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(healthy, [proxy, "--start-minimized"]);
     }
 
     #[test]

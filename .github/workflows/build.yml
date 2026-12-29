@@ -52,6 +52,8 @@ jobs:
             args: ""
           - name: fresh
             args: "-Fresh"
+          - name: silent
+            args: "-Fresh -Silent"
     name: discord (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v4
