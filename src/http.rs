@@ -9,6 +9,8 @@ use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_HEAD: usize = 32 * 1024;
+/// Between tries when the server is too busy.
+const PAUSES: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(6), Duration::from_secs(15)];
 const MAX_REDIRECTS: usize = 5;
 
 pub struct Download<'a> {
@@ -34,7 +36,8 @@ impl Download<'_> {
             if !(self.allowed)(&host) {
                 return Err(io::Error::other(format!("beklenmeyen adres: {host}")));
             }
-            let answer = self.request(&host, &path)?;
+            let answer =
+                patiently(&PAUSES, || self.request(&host, &path), |a| (500..600).contains(&a.status))?;
             match (answer.status, answer.location) {
                 (200, _) => return Ok(answer.body),
                 (300..400, Some(to)) if to.starts_with('/') => path = to,
@@ -140,9 +143,39 @@ fn read_answer(from: &mut impl Read, max: usize, progress: &mut dyn FnMut(u8)) -
     Ok(answer)
 }
 
+/// Asks again after each pause while the server says that it is too busy.
+fn patiently<T>(
+    pauses: &[Duration],
+    mut ask: impl FnMut() -> io::Result<T>,
+    busy: impl Fn(&T) -> bool,
+) -> io::Result<T> {
+    for &pause in pauses {
+        let answer = ask()?;
+        if !busy(&answer) {
+            return Ok(answer);
+        }
+        std::thread::sleep(pause);
+    }
+    ask()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asks_a_busy_server_again_but_not_forever() {
+        let pauses = [Duration::ZERO; 2];
+        let run = |answers: [u16; 4]| {
+            let mut left = answers.into_iter();
+            let status = patiently(&pauses, || Ok(left.next().unwrap()), |&s| s == 503).unwrap();
+            (status, 4 - left.len())
+        };
+        assert_eq!(run([200, 0, 0, 0]), (200, 1));
+        assert_eq!(run([503, 200, 0, 0]), (200, 2));
+        assert_eq!(run([404, 0, 0, 0]), (404, 1));
+        assert_eq!(run([503, 503, 503, 0]), (503, 3));
+    }
 
     #[test]
     fn splits_addresses_strictly() {

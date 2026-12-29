@@ -47,7 +47,8 @@ function Computer-State {
     "env: $([Environment]::GetEnvironmentVariables('User').Keys + [Environment]::GetEnvironmentVariables('Machine').Keys | Sort-Object)"
     "hosts: $((Get-FileHash "$env:WINDIR\System32\drivers\etc\hosts").Hash)"
     "certs: $((Get-ChildItem Cert:\CurrentUser\Root, Cert:\LocalMachine\Root).Thumbprint.Count)"
-    "drivers: $(((Get-CimInstance Win32_SystemDriver).Name | Sort-Object) -join ' ')"
+    # Without the network card of the test machine's cloud, which can appear at any time.
+    "drivers: $(((Get-CimInstance Win32_SystemDriver).Name | Where-Object { $_ -notin 'Mana', 'mana_bus' } | Sort-Object) -join ' ')"
     "divert: $((Get-CimInstance Win32_SystemDriver | Where-Object Name -match 'divert').Name)"
   )
 }
@@ -123,7 +124,7 @@ $player = "$env:LOCALAPPDATA\Roblox\Versions\*\RobloxPlayerBeta.exe", "$env:Prog
 Click 109
 Check 'Roblox kurucusu acildi' (Until 60 { Select-String "Roblox'un kurucusu açıldı" $log -Encoding utf8 })
 Check 'Roblox kurucusu engeli asti' (Until 30 { Select-String 'clientsettingscdn.roblox.com bağlandı \(yöntem' $log -Encoding utf8 })
-Check 'Roblox kuruldu' (Until 60 { Test-Path $player })
+Check 'Roblox kuruldu' (Until 60 { (Test-Path $player) -contains $true })
 Shot 'roblox'
 Check 'Roblox kurucusu bitti' (Until 60 { -not (Get-Process RobloxPlayerInstaller -EA 0) })
 Start-Sleep 10
