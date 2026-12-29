@@ -87,6 +87,7 @@ Check 'Acilista Discord kendiliginden acilmadi' (-not (Discord-Main))
 
 # --- Discord opened from its own icon
 if ($Fresh) { Install-Discord }
+if ($Silent) { Check 'Discord kurucusu bitti' (Until 90 { -not (Get-Process DiscordSetup, Update, Discord -EA 0) }) }
 if (-not $Fresh -or $Silent) { Start-Process "$env:LOCALAPPDATA\Discord\Update.exe" -ArgumentList '--processStart', 'Discord.exe' }
 Check 'Discord ZerionDPI ile baglandi' (Until 60 { (Discord-Main).CommandLine -match '--proxy-server=https=127.0.0.1:' })
 Check 'Guncelleyici engeli asti' (Until 90 { (Discord-Status) -match 'launching' })
@@ -122,8 +123,15 @@ $during = Computer-State
 # --- Roblox, installed from the panel. The game does not run on this machine,
 # so this ends where its installer has fetched and placed it.
 $player = "$env:LOCALAPPDATA\Roblox\Versions\*\RobloxPlayerBeta.exe", "$env:ProgramFiles\Roblox\Versions\*\RobloxPlayerBeta.exe", "${env:ProgramFiles(x86)}\Roblox\Versions\*\RobloxPlayerBeta.exe"
-Click 109
-Check 'Roblox kurucusu acildi' (Until 60 { Select-String "Roblox'un kurucusu açıldı" $log -Encoding utf8 })
+# Roblox's site is sometimes too busy (5xx) for minutes; then the button is pressed again.
+foreach ($try in 1..5) {
+  Click 109
+  [void](Until 60 { (Select-String "Roblox'un kurucusu açıldı" $log -Encoding utf8) -or @(Select-String 'Roblox kurulamadı' $log -Encoding utf8).Count -ge $try })
+  if (-not ((Select-String 'Roblox kurulamadı' $log -Encoding utf8 | Select-Object -Last 1) -match 'yanıtı: 5\d\d')) { break }
+  if (Select-String "Roblox'un kurucusu açıldı" $log -Encoding utf8) { break }
+  Start-Sleep 20
+}
+Check 'Roblox kurucusu acildi' (Select-String "Roblox'un kurucusu açıldı" $log -Encoding utf8)
 Check 'Roblox kurucusu engeli asti' (Until 30 { Select-String 'clientsettingscdn.roblox.com bağlandı \(yöntem' $log -Encoding utf8 })
 Check 'Roblox kuruldu' (Until 60 { (Test-Path $player) -contains $true })
 Shot 'roblox'
