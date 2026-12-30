@@ -85,7 +85,15 @@ jobs:
       # licenses. surum.txt is for the update button of older versions.
       - run: |
           echo "${TAG#v} $(sha256sum ZerionDPI-Setup.exe | cut -d' ' -f1)" > surum.txt
-          gh release create "$TAG" ZerionDPI-Setup.exe surum.txt --repo "$GITHUB_REPOSITORY" --title "ZerionDPI $TAG" --generate-notes
+          # A release made on the website, as a pre-release, already has its
+          # notes. It becomes the latest one only now that it has its files.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ZerionDPI-Setup.exe surum.txt --clobber
+            gh release edit "$TAG" --prerelease=false --latest
+          else
+            gh release create "$TAG" ZerionDPI-Setup.exe surum.txt --title "ZerionDPI $TAG" --generate-notes
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
