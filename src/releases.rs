@@ -20,14 +20,18 @@ fn is_github(host: &str) -> bool {
 
 /// The newest release, if it is newer than this program.
 pub fn newer() -> io::Result<Option<Release>> {
+    let release = latest()?;
+    let newer = numbers(&release.version) > numbers(env!("CARGO_PKG_VERSION"));
+    Ok(newer.then_some(release))
+}
+
+fn latest() -> io::Result<Release> {
     // GitHub is not blocked. Its API would count everybody behind the same
     // mobile address together; plain files have no such limit.
     let mut download = Download { port: None, allowed: is_github, max_size: 4096, progress: &mut |_| {} };
     let text = download.get(&format!("{PAGE}/latest/download/surum.txt"))?;
-    let release = parse(&String::from_utf8_lossy(&text))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "surum.txt anlaşılamadı"))?;
-    let newer = numbers(&release.version) > numbers(env!("CARGO_PKG_VERSION"));
-    Ok(newer.then_some(release))
+    parse(&String::from_utf8_lossy(&text))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "surum.txt anlaşılamadı"))
 }
 
 /// Reads `0.4.0 <64 hex digits>`.
@@ -128,16 +132,14 @@ mod windows {
         /// Needs GitHub, so only the workflow runs it.
         #[test]
         #[ignore]
-        fn fetches_a_real_release_and_refuses_a_wrong_hash() {
-            let mut release = parse(&format!("0.3.0 {}", "0".repeat(64))).unwrap();
+        fn fetches_the_latest_release_and_refuses_a_wrong_hash() {
+            let mut release = latest().unwrap();
             let mut last = 0;
-            let refused = fetch(&release, &mut |p| last = p).unwrap_err();
-            assert_eq!((refused.kind(), last), (io::ErrorKind::InvalidData, 100));
-            let url = format!("{PAGE}/download/v0.3.0/ZerionDPI-Setup.exe");
-            let mut download =
-                Download { port: None, allowed: is_github, max_size: MAX_INSTALLER, progress: &mut |_| {} };
-            release.sha256 = sha256(&download.get(&url).unwrap()).unwrap();
-            assert!(fetch(&release, &mut |_| {}).unwrap().starts_with(b"MZ"));
+            assert!(fetch(&release, &mut |p| last = p).unwrap().starts_with(b"MZ"));
+            assert_eq!(last, 100);
+            release.sha256[0] ^= 1;
+            let refused = fetch(&release, &mut |_| {}).unwrap_err();
+            assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
         }
     }
 }
